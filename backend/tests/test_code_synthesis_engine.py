@@ -215,7 +215,7 @@ class TestLiveGeminiCodeSynthesis:
                 config: object,
             ) -> object:
                 calls.append({"model": model, "contents": contents, "config": config})
-                if config.response_schema is GeminiCodeSynthesisPayload:
+                if "files" in (getattr(config, "response_json_schema", None) or {}).get("properties", {}):
                     return SimpleNamespace(text=synth_payload.model_dump_json())
                 return SimpleNamespace(text=visual_payload.model_dump_json())
 
@@ -286,7 +286,7 @@ class TestLiveGeminiCodeSynthesis:
         class _FakeAsyncModels:
             async def generate_content(self, *, config: object, **kwargs: object) -> object:
                 del kwargs
-                if config.response_schema is GeminiCodeSynthesisPayload:  # type: ignore[attr-defined]
+                if "files" in (getattr(config, "response_json_schema", None) or {}).get("properties", {}):  # type: ignore[attr-defined]
                     return SimpleNamespace(text=unsafe_payload.model_dump_json())
                 return SimpleNamespace(text=visual_payload.model_dump_json())
 

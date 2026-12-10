@@ -304,6 +304,79 @@ def test_gemini_handles_truncation_safety_bounds_cancellation_and_redaction(
     asyncio.run(_run())
 
 
+def test_gemini_retry_diagnostics_log_only_safe_exception_metadata(caplog: pytest.LogCaptureFixture) -> None:
+    async def _run() -> None:
+        api_key = "AIzaSyDiagnosticSecret123456789"
+        private_body = "PRIVATE_PROVIDER_RESPONSE_BODY"
+        private_prompt = "PRIVATE_GENERATION_PROMPT"
+        settings = Settings(
+            demo_mock_mode=False,
+            gemini_api_key=api_key,
+            gemini_model="gemini-4-hydrogen",
+            ai_synthesis_timeout_seconds=10.0,
+        )
+
+        def _server_error(**kwargs: object) -> object:
+            del kwargs
+            raise genai_errors.ServerError(
+                503,
+                {
+                    "error": {
+                        "status": "UNAVAILABLE",
+                        "message": f"{private_body} {api_key}",
+                        "details": [
+                            {
+                                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                                "reason": "SERVICE_UNAVAILABLE",
+                                "metadata": {"secret": "PRIVATE_NESTED_METADATA"},
+                            },
+                            {
+                                "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                                "retryDelay": "1.5s",
+                            },
+                        ],
+                    }
+                },
+                None,
+            )
+
+        provider = GeminiProvider(
+            settings,
+            retry_policy=RetryPolicy(max_retries=1, initial_delay_seconds=0.0, jitter=0.0),
+            client_factory=_make_fake_client(gen_fn=_server_error),
+            sleep_fn=_noop_async,
+        )
+        with caplog.at_level("WARNING", logger="aetherui"):
+            with pytest.raises(ProviderUnavailableError) as exc_info:
+                await provider.generate_structured_text_json(
+                    prompt_text=private_prompt,
+                    system_instruction="Return strict JSON.",
+                    response_schema=GeminiProjectAnalysisPayload,
+                )
+
+        assert str(exc_info.value) == "Gemini API service temporarily unavailable. Safe to retry shortly."
+
+    asyncio.run(_run())
+
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if "Gemini generation attempt failed:" in record.getMessage()
+    ]
+    assert len(messages) == 2
+    assert "exception=ServerError http_status=503 category=server_error" in messages[0]
+    assert (
+        "provider_status=UNAVAILABLE provider_reason=SERVICE_UNAVAILABLE "
+        "provider_retry_delay_seconds=1.50"
+    ) in messages[0]
+    assert "model=gemini-4-hydrogen attempt=1/2 outcome=retry" in messages[0]
+    assert "model=gemini-4-hydrogen attempt=2/2 outcome=stop" in messages[1]
+    assert "PRIVATE_PROVIDER_RESPONSE_BODY" not in caplog.text
+    assert "PRIVATE_NESTED_METADATA" not in caplog.text
+    assert "PRIVATE_GENERATION_PROMPT" not in caplog.text
+    assert "AIzaSyDiagnosticSecret123456789" not in caplog.text
+
+
 def test_task_classifier_and_token_budgeted_context_ranking(tmp_path: Path) -> None:
     mgr = WorkspaceManager(WorkspaceConfig(workspace_root_dir=tmp_path / "ws_rank"))
     pid = mgr.create_project(WorkspaceCreateRequest(name="Ranked Context", starter_template="blank")).project.project_id
@@ -600,12 +673,12 @@ def test_thinking_level_precedence_across_workflows_and_synthesis(tmp_path: Path
             del kwargs
             lvl = str(getattr(getattr(config, "thinking_config", None), "thinking_level", ""))
             captured_levels.append(lvl)
-            schema = getattr(config, "response_schema", None)
-            if schema is GeminiDevelopmentPlanPayload:
+            schema_props = (getattr(config, "response_json_schema", None) or {}).get("properties", {})
+            if "file_changes" in schema_props:
                 return SimpleNamespace(text=GeminiDevelopmentPlanPayload(summary="Plan", steps=[], file_changes=[]).model_dump_json())
-            if schema is GeminiDiagnosisPayload:
+            if "hypotheses" in schema_props:
                 return SimpleNamespace(text=GeminiDiagnosisPayload(hypotheses=[]).model_dump_json())
-            if schema is GeminiCodeSynthesisPayload:
+            if "files" in schema_props:
                 return SimpleNamespace(
                     text=GeminiCodeSynthesisPayload(
                         files=[GeminiGeneratedFileDraft(path="index.html", file_type="html", source_code="<main>Ok</main>")]

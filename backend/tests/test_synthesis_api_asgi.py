@@ -187,7 +187,7 @@ class TestSynthesizeEndpointASGI:
         class _UnsafeModels:
             async def generate_content(self, *, config: object, **kwargs: object) -> object:
                 del kwargs
-                if config.response_schema is GeminiCodeSynthesisPayload:  # type: ignore[attr-defined]
+                if "files" in (getattr(config, "response_json_schema", None) or {}).get("properties", {}):  # type: ignore[attr-defined]
                     return SimpleNamespace(text=unsafe_synth.model_dump_json())
                 return SimpleNamespace(text=visual_payload.model_dump_json())
 
@@ -214,7 +214,7 @@ class TestSynthesizeEndpointASGI:
         class _TimeoutModels:
             async def generate_content(self, *, config: object, **kwargs: object) -> object:
                 del kwargs
-                if config.response_schema is GeminiCodeSynthesisPayload:  # type: ignore[attr-defined]
+                if "files" in (getattr(config, "response_json_schema", None) or {}).get("properties", {}):  # type: ignore[attr-defined]
                     raise httpx2.ReadTimeout("synthesis timed out")
                 return SimpleNamespace(text=visual_payload.model_dump_json())
 

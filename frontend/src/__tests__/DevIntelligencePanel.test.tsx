@@ -563,7 +563,7 @@ describe('Phase 5 AI Engineering Frontend Integration', () => {
     await waitFor(() =>
       expect(mockedDev.updateRuntimeConfig).toHaveBeenCalledWith({ model_id: 'gemini-4-carbon' })
     );
-    expect(screen.getByTestId('ai-runtime-mode-badge')).toHaveTextContent('Offline Mock');
+    expect(screen.getByTestId('ai-runtime-mode-badge')).toHaveTextContent('Demo Mode');
     expect(screen.queryByRole('button', { name: /Verify Model/i })).not.toBeInTheDocument();
 
     // 2. Explicit mock-to-live transition sends execution_mode: 'live_ai' and surfaces Verify Model.
@@ -571,10 +571,11 @@ describe('Phase 5 AI Engineering Frontend Integration', () => {
     await waitFor(() =>
       expect(mockedDev.updateRuntimeConfig).toHaveBeenLastCalledWith({ execution_mode: 'live_ai' })
     );
-    expect(await screen.findByTestId('ai-runtime-mode-badge')).toHaveTextContent('Live Gemini (Unverified)');
+    expect(await screen.findByTestId('ai-runtime-mode-badge')).toHaveTextContent('Ready to Verify');
+    expect(screen.getByTestId('ai-runtime-mode-badge')).not.toHaveTextContent('Connected — Live Gemini');
 
     await user.click(screen.getByRole('button', { name: /Verify Model/i }));
-    expect(await screen.findByTestId('ai-runtime-mode-badge')).toHaveTextContent('Live Gemini (Verified)');
+    expect(await screen.findByTestId('ai-runtime-mode-badge')).toHaveTextContent('Connected — Live Gemini');
 
     // Test in-flight AI request cancellation
     let capturedSignal: AbortSignal | undefined;

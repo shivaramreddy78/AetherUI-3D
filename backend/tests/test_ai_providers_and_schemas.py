@@ -20,6 +20,10 @@ from backend.ai import (
     ProviderUnavailableError,
     RetryPolicy,
 )
+from backend.ai.gemini_provider import (
+    _extract_gemini_error_metadata,
+    _gemini_exception_diagnostics,
+)
 from backend.core.config import Settings
 from backend.schemas import (
     AnalysisResponse,
@@ -191,6 +195,114 @@ class TestMockAndGeminiProviders:
             provider.normalize_error(genai_errors.ServerError(503, {"error": {"message": "down"}}, None)),
             ProviderUnavailableError,
         )
+
+    def test_gemini_exception_diagnostics_classify_safe_metadata(self) -> None:
+        cases = [
+            (TimeoutError("timeout detail must not be logged"), ("TimeoutError", None, "timeout")),
+            (
+                genai_errors.ClientError(429, {"error": {"message": "private body"}}, None),
+                ("ClientError", 429, "client_error"),
+            ),
+            (
+                genai_errors.ServerError(503, {"error": {"message": "private body"}}, None),
+                ("ServerError", 503, "server_error"),
+            ),
+            (httpx2.ConnectError("network detail must not be logged"), ("ConnectError", None, "network_error")),
+            (ValueError("private message"), ("ValueError", None, "other")),
+        ]
+
+        for error, expected in cases:
+            assert _gemini_exception_diagnostics(error) == expected
+
+        wrapped = RuntimeError("wrapper detail")
+        wrapped.__cause__ = genai_errors.ServerError(
+            503, {"error": {"message": "private body"}}, None
+        )
+        assert _gemini_exception_diagnostics(wrapped) == ("ServerError", 503, "server_error")
+
+    def test_gemini_error_metadata_extracts_only_allowlisted_scalars(self) -> None:
+        exception = genai_errors.ServerError(
+            503,
+            {
+                "error": {
+                    "code": 503,
+                    "status": "UNAVAILABLE",
+                    "message": "PRIVATE_PROVIDER_MESSAGE",
+                    "details": [
+                        {
+                            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                            "reason": "SERVICE_UNAVAILABLE",
+                            "metadata": {"secret": "PRIVATE_METADATA"},
+                        },
+                        {
+                            "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                            "retryDelay": "1.25s",
+                        },
+                    ],
+                }
+            },
+            None,
+        )
+        assert _extract_gemini_error_metadata(exception) == (
+            "UNAVAILABLE",
+            "SERVICE_UNAVAILABLE",
+            1.25,
+        )
+
+    @pytest.mark.parametrize(
+        ("payload", "expected"),
+        [
+            ({"error": {"message": "PRIVATE_MESSAGE"}}, (None, None, None)),
+            (
+                {
+                    "error": {
+                        "status": "PRIVATE_STATUS",
+                        "details": [
+                            {
+                                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                                "reason": "PRIVATE_REASON!",
+                            },
+                            {
+                                "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                                "retryDelay": "1s PRIVATE_VALUE",
+                            },
+                        ],
+                    }
+                },
+                (None, None, None),
+            ),
+            (
+                {
+                    "error": {
+                        "status": "UNAVAILABLE",
+                        "details": [
+                            {
+                                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                                "reason": {"secret": "PRIVATE_REASON"},
+                            },
+                            {
+                                "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                                "retryDelay": "3601s",
+                            },
+                        ],
+                    }
+                },
+                ("UNAVAILABLE", None, None),
+            ),
+        ],
+    )
+    def test_gemini_error_metadata_omits_missing_or_unexpected_values(
+        self,
+        payload: dict[str, object],
+        expected: tuple[str | None, str | None, float | None],
+    ) -> None:
+        exception = genai_errors.ServerError(503, payload, None)
+        assert _extract_gemini_error_metadata(exception) == expected
+
+    def test_gemini_error_metadata_ignores_non_sdk_exception(self) -> None:
+        assert _extract_gemini_error_metadata(
+            RuntimeError("PRIVATE_EXCEPTION_MESSAGE")
+        ) == (None, None, None)
 
     @pytest.mark.parametrize(
         "timeout_exc",

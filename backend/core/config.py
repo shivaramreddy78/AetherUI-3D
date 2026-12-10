@@ -24,6 +24,7 @@ _DEFAULT_DEV_CORS: tuple[str, ...] = (
     "http://127.0.0.1:5173",
 )
 _DEFAULT_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+_DEFAULT_AUTH_DATABASE_PATH = Path(__file__).resolve().parent.parent / ".auth" / "accounts.sqlite3"
 
 
 class ConfigurationError(ValueError):
@@ -101,6 +102,8 @@ class Settings(BaseModel):
     max_synthesis_file_bytes: StrictInt = Field(default=64 * 1024, ge=1024, le=512 * 1024)
     max_synthesis_total_bytes: StrictInt = Field(default=256 * 1024, ge=4096, le=2 * 1024 * 1024)
     provider_verify_cooldown_seconds: float = Field(default=30.0, gt=0.0, le=3600.0)
+    auth_database_path: Path = Field(default=_DEFAULT_AUTH_DATABASE_PATH)
+    auth_session_ttl_seconds: StrictInt = Field(default=43_200, ge=300, le=2_592_000)
     cors_origins: tuple[str, ...] = Field(default=_DEFAULT_DEV_CORS)
     log_level: str = Field(default="INFO", min_length=1)
 
@@ -236,6 +239,10 @@ def load_settings(
             provider_verify_cooldown_seconds=float(
                 merged.get("PROVIDER_VERIFY_COOLDOWN_SECONDS", 30.0)
             ),
+            auth_database_path=Path(
+                merged.get("AUTH_DATABASE_PATH", str(_DEFAULT_AUTH_DATABASE_PATH))
+            ),
+            auth_session_ttl_seconds=int(merged.get("AUTH_SESSION_TTL_SECONDS", 43_200)),
             cors_origins=_parse_cors_origins(merged.get("CORS_ORIGINS")),
             log_level=merged.get("LOG_LEVEL", "INFO").strip().upper(),
         )

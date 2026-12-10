@@ -15,6 +15,7 @@ from backend.core.config import Environment, Settings
 from backend.core.logging import SecretRedactionFilter
 from backend.core.security import RateLimitExceededError
 from backend.main import create_app
+from backend.tests.auth_test_support import use_test_auth_overrides
 from backend.services import (
     ProviderStatusCache,
     get_health_status,
@@ -31,6 +32,7 @@ async def _asgi_request(
     query_string: bytes = b"",
 ) -> tuple[int, dict[str, str], dict[str, object]]:
     """Invoke a FastAPI ASGI app directly without requiring httpx."""
+    use_test_auth_overrides(app)
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},

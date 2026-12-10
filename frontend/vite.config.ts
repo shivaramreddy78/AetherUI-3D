@@ -12,6 +12,23 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/node_modules/three/')) return 'three-vendor';
+          if (id.includes('/node_modules/@react-three/fiber/')) return 'fiber-vendor';
+          if (
+            id.includes('/node_modules/@react-three/drei/') ||
+            id.includes('/node_modules/three-stdlib/')
+          ) {
+            return 'drei-vendor';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   test: {
     environment: 'jsdom',
     globals: true,

@@ -10,6 +10,7 @@
 - **Visual Intelligence & Recommendation Engine (Phases 3.1–3.2):** Structured Gemini multimodal interpretation with offline `demo_mock` mode, fail-closed live credentials (`GEMINI_API_KEY`), strict evidence reconciliation, and deterministic recommendations.
 - **Authoritative AI Code Synthesis (Phase 3.3):** Framework-neutral `DesignSpecIR`, injection-hardened prompt templates (`wrap_untrusted_text`), static HTML/CSS/TS/TSX bundle validation (`execution_performed=false`), and quality scoring.
 - **Controlled Workspace & Isolated Static Preview (Phase 4):** Multi-project lifecycle management, relative-path/symlink chroot enforcement, atomic writes with SHA-256 optimistic concurrency, React multi-tab source editor, and `<iframe sandbox="" srcDoc=...>` static preview with strict Content Security Policy (`script-src 'none'; connect-src 'none'; frame-ancestors 'none'`).
+- **Accounts & Private Workspaces:** SQLite-backed scrypt password hashes, opaque expiring HttpOnly sessions, CSRF-checked API requests, account rate limiting, and server-enforced per-account project ownership.
 - **AI Project Understanding, Multi-File Planning, Safe Change Management, Validation & Diagnosis (Phase 5):**
   - Secret-excluding & bounded context collection (`.env`, keys, tokens, host paths scrubbed before AI use).
   - Language-aware parsing (`ast.parse` for Python, `json.loads` for JSON configs, `HTMLParser` for HTML/SVG, comment-masked JS/TS/CSS lexical dependency & cycle graphs).
@@ -47,6 +48,7 @@ aetherui-3d/
 ## Key API Endpoints (`/api/v1`)
 
 - **Analysis & Synthesis:** `GET /health`, `GET /ai/status`, `POST /analyze`, `POST /synthesize`
+- **Authentication:** `GET /auth/csrf`, `GET /auth/session`, `POST /auth/signup`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`. `/auth/session` returns the current user's safe profile or `null` when signed out; all private application APIs require a valid session and CSRF token.
 - **Workspaces & Preview:** `GET/POST /workspaces`, `POST /workspaces/init-from-synthesis`, `POST /workspaces/synthesize-and-init`, `GET/PATCH/DELETE /workspaces/{id}`, `POST /workspaces/{id}/reset`, `GET /workspaces/{id}/tree`, `GET /workspaces/{id}/file`, `POST/PUT/DELETE /workspaces/{id}/files`, `PUT /workspaces/{id}/files/batch`, `POST /workspaces/{id}/files/move`, `POST /workspaces/{id}/preview`
 - **Phase 5 AI Development Intelligence:**
   - `POST /workspaces/{id}/dev/analyze` — codebase stack, dependency graph, cycle detection, and AI insights
@@ -63,6 +65,9 @@ aetherui-3d/
 
 - **Zero Arbitrary Code Execution:** Generated HTML/CSS previews run inside `<iframe sandbox="">` with `script-src 'none'`; Phase 5 validation never executes generated JS/TS/Python or `package.json` shell commands inside backend requests.
 - **Mock vs. Live Execution:** Set `DEMO_MOCK_MODE=true` for offline deterministic development. Setting `DEMO_MOCK_MODE=false` requires a valid `GEMINI_API_KEY` and fails closed with HTTP 503 if unavailable.
+- **Account recovery:** Password-reset email delivery is not configured. The UI clearly directs users to their workspace administrator; it does not pretend to send recovery email.
+- **Account activation and scale:** Sign-up activates the account immediately because no email-verification service is configured. The SQLite account/session store and its rate limits are suitable for a single-host deployment with a local persistent volume; move them to a shared transactional database before running backend replicas across hosts.
+- **Existing workspaces:** Existing project files and manifests are preserved, but projects without an `owner_id` are not visible to new accounts. After creating the intended account, explicitly migrate selected IDs with `python -m backend.auth.migrate_legacy_projects --email user@example.com --project proj_...`; already-owned projects are never reassigned.
 - **UI Scope:** Frontend delivers the cohesive obsidian workbench integrating Phases 4 & 5; Three.js 3D spatial scene rendering belongs to future visual expansion and is not active here.
 
 ---
@@ -91,6 +96,6 @@ npm --prefix frontend run build
 
 ## Production Deployment Notes
 
-- **Backend:** Deploy `backend.main:app` on a Python 3.12 ASGI host (`uvicorn backend.main:app --host 0.0.0.0 --port 8000`) with persistent disk storage for `WORKSPACE_ROOT` (default `backend/.workspaces`). Health check: `GET /api/v1/health`.
+- **Backend:** Deploy `backend.main:app` on a Python 3.12 ASGI host (`uvicorn backend.main:app --host 0.0.0.0 --port 8000`) with persistent disk storage for both `WORKSPACE_ROOT` (default `backend/.workspaces`) and `AUTH_DATABASE_PATH` (default `backend/.auth/accounts.sqlite3`). Keep the authentication database on a private persistent volume shared by backend workers. Serve over HTTPS in staging/production so session cookies are Secure. Health check: `GET /api/v1/health`.
 - **Frontend:** Build static assets via `npm --prefix frontend run build` (`frontend/dist/`) and serve behind a reverse proxy routing `/api/*` to the backend ASGI service (or configure `CORS_ORIGINS` on the backend).
-- **Environment:** Set `DEMO_MOCK_MODE=false` and `GEMINI_API_KEY=<key>` in server environment for live Gemini mode; leave `DEMO_MOCK_MODE=true` for offline deterministic operation.
+- **Environment:** Set `DEMO_MOCK_MODE=false` and `GEMINI_API_KEY=<key>` in server environment for live Gemini mode; leave `DEMO_MOCK_MODE=true` for offline deterministic operation. `AUTH_SESSION_TTL_SECONDS` defaults to 43200 (12 hours). When deployed behind a proxy, configure Uvicorn's trusted proxy IPs so rate limiting uses the actual client address; do not trust arbitrary forwarded headers.

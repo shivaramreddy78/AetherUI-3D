@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FolderPlus, Pencil, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FolderPlus, Pencil, RefreshCw, RotateCcw, ScanLine, Sparkles, Trash2, X } from 'lucide-react';
+import type { AuthUser } from './api/authClient';
 import { WorkspaceApiError, isAbortError, workspaceClient } from './api/workspaceClient';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import {
@@ -23,6 +24,9 @@ import type {
 } from './types/workspace';
 
 type MobilePane = 'explorer' | 'editor' | 'preview' | 'ai_dev';
+const SpatialLab = lazy(() =>
+  import('./SpatialLab').then((module) => ({ default: module.SpatialLab }))
+);
 
 type PendingConfirm =
   | { kind: 'delete_project'; projectId: string; projectName: string }
@@ -42,7 +46,13 @@ function formatError(err: unknown): string {
   return 'Unexpected workspace error occurred.';
 }
 
-export const App: React.FC = () => {
+interface AppProps {
+  currentUser?: AuthUser;
+  onLogout?: () => void | Promise<void>;
+}
+
+export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
+  const [signingOut, setSigningOut] = useState(false);
   const [projects, setProjects] = useState<WorkspaceProjectMetadata[]>([]);
   const [projectData, setProjectData] = useState<WorkspaceProjectResponse | null>(null);
   const [tabs, setTabs] = useState<EditorTabState[]>([]);
@@ -60,6 +70,7 @@ export const App: React.FC = () => {
   const [statusMessage, setStatusMessage] = useState('Ready');
   const [mobilePane, setMobilePane] = useState<MobilePane>('editor');
   const [rightPaneMode, setRightPaneMode] = useState<'preview' | 'ai_dev'>('preview');
+  const [spatialLabOpen, setSpatialLabOpen] = useState(false);
 
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [renameModalOpen, setRenameModalOpen] = useState(false);
@@ -900,6 +911,14 @@ export const App: React.FC = () => {
     }
   }, [pendingConfirm, dirtyPaths.size]);
 
+  if (spatialLabOpen) {
+    return (
+      <Suspense fallback={<main className="auth-loading" role="status">Loading Spatial Lab…</main>}>
+        <SpatialLab onBack={() => setSpatialLabOpen(false)} />
+      </Suspense>
+    );
+  }
+
   return (
     <div className="ws-shell">
       <header className="ws-topbar">
@@ -947,6 +966,15 @@ export const App: React.FC = () => {
           >
             <Sparkles size={13} aria-hidden="true" />
             Synthesize UI
+          </button>
+          <button
+            type="button"
+            className="ws-btn"
+            disabled={busy}
+            onClick={() => setSpatialLabOpen(true)}
+          >
+            <ScanLine size={13} aria-hidden="true" />
+            Spatial Lab
           </button>
 
           {projectData && (
@@ -996,6 +1024,34 @@ export const App: React.FC = () => {
             </>
           )}
         </div>
+        {currentUser && onLogout && (
+          <details className="ws-account-menu">
+            <summary
+              role="button"
+              aria-label={`Account menu for ${currentUser.email}`}
+            >
+              {currentUser.email.slice(0, 1).toUpperCase()}
+            </summary>
+            <div className="ws-account-popover">
+              <span className="ws-account-email">{currentUser.email}</span>
+              <button
+                type="button"
+                className="ws-btn"
+                disabled={signingOut}
+                onClick={async () => {
+                  setSigningOut(true);
+                  try {
+                    await onLogout();
+                  } finally {
+                    setSigningOut(false);
+                  }
+                }}
+              >
+                {signingOut ? 'Signing out...' : 'Sign out'}
+              </button>
+            </div>
+          </details>
+        )}
       </header>
 
       <div>
@@ -1052,7 +1108,101 @@ export const App: React.FC = () => {
       </div>
 
       <main className="ws-workspace-grid">
-        <FileExplorer
+        {!projectData ? busy ? (
+          <section className="ws-pane ws-welcome" aria-label="Loading workspace">
+            <div className="ws-welcome-content" role="status" aria-live="polite">
+              <span className="ws-loading-mark" aria-hidden="true">
+                <RefreshCw size={17} />
+              </span>
+              <strong>Loading your workspace</strong>
+              <span>Checking available projects and preparing the editor…</span>
+            </div>
+          </section>
+        ) : (
+          <section
+            className="ws-pane ws-welcome"
+            aria-label="Welcome to AetherUI 3D"
+          >
+            <div className="ws-welcome-content">
+              <div className="ws-welcome-eyebrow">
+                <span className="ws-brand-mark" aria-hidden="true">A3</span>
+                <span>Design · Build · Refine</span>
+              </div>
+              <h1 className="ws-welcome-title">
+                AETHERUI 3D
+              </h1>
+              <p className="ws-welcome-description">
+                An AI-powered development workspace to understand, edit, preview and improve web projects.
+              </p>
+
+              <div className="ws-welcome-steps">
+                <div className="ws-welcome-step">
+                  <span className="ws-step-number">01</span>
+                  <strong>Open a project</strong>
+                  <div>
+                    Create a starter workspace or synthesize one from a UI screenshot.
+                  </div>
+                </div>
+                <div className="ws-welcome-step">
+                  <span className="ws-step-number">02</span>
+                  <strong>Edit and preview</strong>
+                  <div>
+                    Browse files, edit code, and test layouts in an isolated live preview.
+                  </div>
+                </div>
+                <div className="ws-welcome-step">
+                  <span className="ws-step-number">03</span>
+                  <strong>Improve with AI</strong>
+                  <div>
+                    Explain code, analyze designs, and review changes before applying.
+                  </div>
+                </div>
+              </div>
+
+              <div className="ws-welcome-actions">
+                <button
+                  type="button"
+                  className="ws-btn ws-btn-primary"
+                  onClick={() => setNewModalOpen(true)}
+                >
+                  <FolderPlus size={14} aria-hidden="true" />
+                  Create New Project
+                </button>
+                <button
+                  type="button"
+                  className="ws-btn"
+                  disabled={busy || projects.length === 0}
+                  title={projects.length === 0 ? 'There are no existing projects to open yet.' : 'Open the most recently updated project'}
+                  onClick={() => {
+                    const mostRecent = projects[0];
+                    if (mostRecent) void openProjectById(mostRecent.project_id);
+                  }}
+                >
+                  <FolderPlus size={14} aria-hidden="true" />
+                  Open Existing Project
+                </button>
+                <button
+                  type="button"
+                  className="ws-btn"
+                  onClick={() => setSynthModalOpen(true)}
+                >
+                  <Sparkles size={14} aria-hidden="true" />
+                  Synthesize from Screenshot
+                </button>
+                <button
+                  type="button"
+                  className="ws-btn"
+                  onClick={() => setSpatialLabOpen(true)}
+                >
+                  <ScanLine size={14} aria-hidden="true" />
+                  Open Spatial Lab
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <>
+            <FileExplorer
           projectData={projectData}
           selectedPath={selectedPath}
           dirtyPaths={dirtyPaths}
@@ -1133,6 +1283,8 @@ export const App: React.FC = () => {
           onErrorBanner={(msg) => setErrorBanner(msg)}
           onStatusMessage={(msg) => setStatusMessage(msg)}
         />
+          </>
+        )}
       </main>
 
       <DiagnosticsBar

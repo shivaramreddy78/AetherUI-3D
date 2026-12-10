@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 
 from backend.ai.provider import AIProvider
+from backend.auth.dependencies import get_current_user, require_csrf
 from backend.api.deps import enforce_rate_limit, get_ai_provider, get_settings
 from backend.core.config import Settings
 from backend.core.security import read_limited_bytes
@@ -14,7 +15,10 @@ from backend.schemas.analysis import VisualAnalysisRequest
 from backend.schemas.visual_intelligence import VisualAnalysisResponse
 from backend.services.visual_intelligence_service import analyze_visual_design
 
-router = APIRouter(tags=["analysis"])
+router = APIRouter(
+    tags=["analysis"],
+    dependencies=[Depends(get_current_user), Depends(require_csrf)],
+)
 
 
 @router.post(

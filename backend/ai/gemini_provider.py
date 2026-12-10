@@ -6,6 +6,7 @@ import asyncio
 import io
 import logging
 import random
+import re
 import time
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
@@ -60,7 +61,51 @@ def _discover_timeout_exception_types() -> tuple[type[BaseException], ...]:
     return tuple(timeout_types)
 
 
+def _discover_network_exception_types() -> tuple[type[BaseException], ...]:
+    """Collect transport-level network exception classes without requiring optional transports."""
+    network_types: list[type[BaseException]] = [ConnectionError, OSError]
+    for module_name in ("httpx2", "httpcore2", "requests"):
+        try:
+            module = __import__(module_name)
+        except ImportError:
+            continue
+        names = (
+            ("TransportError", "NetworkError", "ProtocolError", "ProxyError")
+            if module_name != "requests"
+            else ("ConnectionError",)
+        )
+        for name in names:
+            exception_type = getattr(module, name, None)
+            if isinstance(exception_type, type) and issubclass(exception_type, BaseException):
+                network_types.append(exception_type)
+    return tuple(network_types)
+
+
 _TIMEOUT_EXCEPTION_TYPES: tuple[type[BaseException], ...] = _discover_timeout_exception_types()
+_NETWORK_EXCEPTION_TYPES: tuple[type[BaseException], ...] = _discover_network_exception_types()
+_GOOGLE_RPC_STATUSES = frozenset(
+    {
+        "ABORTED",
+        "ALREADY_EXISTS",
+        "CANCELLED",
+        "DATA_LOSS",
+        "DEADLINE_EXCEEDED",
+        "FAILED_PRECONDITION",
+        "INTERNAL",
+        "INVALID_ARGUMENT",
+        "NOT_FOUND",
+        "OK",
+        "OUT_OF_RANGE",
+        "PERMISSION_DENIED",
+        "RESOURCE_EXHAUSTED",
+        "UNAUTHENTICATED",
+        "UNAVAILABLE",
+        "UNIMPLEMENTED",
+        "UNKNOWN",
+    }
+)
+_SAFE_PROVIDER_REASON = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+_RETRY_DELAY_SECONDS = re.compile(r"^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?s$")
 
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
 
@@ -153,6 +198,101 @@ def _extract_telemetry(
         retry_count=retry_count,
         latency_ms=latency_ms,
     )
+
+
+def _sanitize_gemini_json_schema(node: object) -> object:
+    """Recursively strip 'additionalProperties' unsupported by Gemini REST response_schema."""
+    if isinstance(node, dict):
+        return {
+            k: _sanitize_gemini_json_schema(v)
+            for k, v in node.items()
+            if k != "additionalProperties"
+        }
+    if isinstance(node, list):
+        return [_sanitize_gemini_json_schema(item) for item in node]
+    return node
+
+
+def _gemini_exception_diagnostics(
+    exc: BaseException,
+) -> tuple[str, int | None, str]:
+    """Extract safe exception metadata without reading or logging exception contents."""
+    chain: list[BaseException] = []
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        chain.append(current)
+        current = current.__cause__
+
+    status_code = next(
+        (
+            code
+            for item in chain
+            if isinstance((code := getattr(item, "code", None)), int)
+            and not isinstance(code, bool)
+        ),
+        None,
+    )
+    if any(isinstance(item, _TIMEOUT_EXCEPTION_TYPES) for item in chain):
+        category = "timeout"
+    elif any(isinstance(item, genai_errors.ClientError) for item in chain):
+        category = "client_error"
+    elif any(isinstance(item, genai_errors.ServerError) for item in chain):
+        category = "server_error"
+    elif status_code is not None and 400 <= status_code < 500:
+        category = "client_error"
+    elif status_code is not None and 500 <= status_code < 600:
+        category = "server_error"
+    elif any(isinstance(item, _NETWORK_EXCEPTION_TYPES) for item in chain):
+        category = "network_error"
+    else:
+        category = "other"
+
+    return type(chain[-1]).__name__, status_code, category
+
+
+def _extract_gemini_error_metadata(
+    exc: BaseException,
+) -> tuple[str | None, str | None, float | None]:
+    """Extract allowlisted scalar status, reason, and retry delay from SDK error details."""
+    if not isinstance(exc, genai_errors.APIError):
+        return None, None, None
+
+    raw_status = getattr(exc, "status", None)
+    provider_status = (
+        raw_status
+        if isinstance(raw_status, str) and raw_status in _GOOGLE_RPC_STATUSES
+        else None
+    )
+    details = getattr(exc, "details", None)
+    error = details.get("error") if isinstance(details, dict) else None
+    error_details = error.get("details") if isinstance(error, dict) else None
+    if not isinstance(error_details, list):
+        return provider_status, None, None
+
+    reason: str | None = None
+    retry_delay: float | None = None
+    for item in error_details:
+        if not isinstance(item, dict):
+            continue
+        type_url = item.get("@type")
+        if type_url == "type.googleapis.com/google.rpc.ErrorInfo":
+            candidate = item.get("reason")
+            if isinstance(candidate, str) and _SAFE_PROVIDER_REASON.fullmatch(candidate):
+                reason = candidate
+        elif type_url == "type.googleapis.com/google.rpc.RetryInfo":
+            candidate = item.get("retryDelay")
+            if (
+                isinstance(candidate, str)
+                and len(candidate) <= 16
+                and _RETRY_DELAY_SECONDS.fullmatch(candidate)
+            ):
+                seconds = float(candidate[:-1])
+                if 0 <= seconds <= 3600:
+                    retry_delay = seconds
+
+    return provider_status, reason, retry_delay
 
 
 class GeminiProvider:
@@ -291,7 +431,7 @@ class GeminiProvider:
             "temperature": 0.2,
             "max_output_tokens": max(256, min(max_output_tokens, compat.max_output_tokens)),
             "response_mime_type": "application/json",
-            "response_schema": response_schema,
+            "response_json_schema": _sanitize_gemini_json_schema(response_schema.model_json_schema()),
         }
         if compat.supports_thinking_level:
             kwargs["thinking_config"] = genai_types.ThinkingConfig(
@@ -569,17 +709,59 @@ class GeminiProvider:
                 )
             except asyncio.CancelledError:
                 raise
-            except (ProviderTimeoutError, ProviderRateLimitError, ProviderUnavailableError):
+            except (
+                ProviderTimeoutError,
+                ProviderRateLimitError,
+                ProviderUnavailableError,
+            ) as normalized_exc:
+                original_exc = normalized_exc.__cause__ or normalized_exc
+                exception_name, status_code, failure_category = _gemini_exception_diagnostics(
+                    original_exc
+                )
+                provider_status, provider_reason, provider_retry_delay = (
+                    _extract_gemini_error_metadata(original_exc)
+                )
                 remaining_after = timeout_seconds - (time.monotonic() - started_wall)
                 if attempt + 1 >= max_attempts or remaining_after <= 0.25:
+                    _logger.warning(
+                        "Gemini generation attempt failed: exception=%s http_status=%s "
+                        "category=%s provider_status=%s provider_reason=%s "
+                        "provider_retry_delay_seconds=%s model=%s attempt=%d/%d outcome=stop",
+                        exception_name,
+                        status_code if status_code is not None else "none",
+                        failure_category,
+                        provider_status or "none",
+                        provider_reason or "none",
+                        (
+                            f"{provider_retry_delay:.2f}"
+                            if provider_retry_delay is not None
+                            else "none"
+                        ),
+                        model_id,
+                        attempt + 1,
+                        max_attempts,
+                    )
                     raise
                 delay = self._compute_backoff_seconds(attempt, remaining_after)
                 retry_count += 1
                 _logger.warning(
-                    "Transient Gemini failure for model=%s (retry %d/%d in %.2fs)",
+                    "Gemini generation attempt failed: exception=%s http_status=%s "
+                    "category=%s provider_status=%s provider_reason=%s "
+                    "provider_retry_delay_seconds=%s model=%s attempt=%d/%d "
+                    "outcome=retry delay_seconds=%.2f",
+                    exception_name,
+                    status_code if status_code is not None else "none",
+                    failure_category,
+                    provider_status or "none",
+                    provider_reason or "none",
+                    (
+                        f"{provider_retry_delay:.2f}"
+                        if provider_retry_delay is not None
+                        else "none"
+                    ),
                     model_id,
-                    retry_count,
-                    max_retries,
+                    attempt + 1,
+                    max_attempts,
                     delay,
                 )
                 if delay > 0:

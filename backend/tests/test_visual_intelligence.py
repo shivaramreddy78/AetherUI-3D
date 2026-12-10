@@ -384,7 +384,9 @@ class TestLiveGeminiMultimodalIntegration:
         cfg = captured["config"]
         assert isinstance(cfg, genai_types.GenerateContentConfig)
         assert cfg.response_mime_type == "application/json"
-        assert cfg.response_schema is GeminiVisualIntelligencePayload
+        assert isinstance(cfg.response_json_schema, dict)
+        assert "additionalProperties" not in str(cfg.response_json_schema)
+        assert "composition_summary" in cfg.response_json_schema.get("properties", {})
 
         assert result.provider_metadata.execution_mode == "live_ai"
         assert result.provider_metadata.ai_called is True

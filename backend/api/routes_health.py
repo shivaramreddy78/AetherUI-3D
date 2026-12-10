@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 
 from backend.ai.provider import AIProvider
 from backend.ai.runtime_config import AIRuntimeManager
+from backend.auth.dependencies import get_current_user
 from backend.api.deps import (
     enforce_rate_limit,
     get_ai_provider,
@@ -28,7 +29,7 @@ async def health_endpoint(settings: Settings = Depends(get_settings)) -> HealthR
 @router.get(
     "/provider/status",
     response_model=ProviderStatusResponse,
-    dependencies=[Depends(enforce_rate_limit)],
+    dependencies=[Depends(enforce_rate_limit), Depends(get_current_user)],
 )
 async def provider_status_endpoint(
     verify: bool = Query(

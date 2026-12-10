@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends
 
 from backend.ai.provider import AIProvider
 from backend.ai.runtime_config import AIRuntimeManager
+from backend.auth.dependencies import get_current_user, require_csrf, require_owned_project
 from backend.api.deps import (
     enforce_synthesis_rate_limit,
     enforce_workspace_rate_limit,
@@ -45,7 +46,15 @@ from backend.schemas.dev_intelligence import (
 )
 from backend.workspace.storage import WorkspaceManager
 
-router = APIRouter(prefix="/workspaces/{project_id}/dev", tags=["dev-intelligence"])
+router = APIRouter(
+    prefix="/workspaces/{project_id}/dev",
+    tags=["dev-intelligence"],
+    dependencies=[
+        Depends(get_current_user),
+        Depends(require_csrf),
+        Depends(require_owned_project),
+    ],
+)
 
 
 @router.post(

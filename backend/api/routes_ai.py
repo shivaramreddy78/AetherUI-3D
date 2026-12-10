@@ -8,6 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.auth.dependencies import get_current_user, require_csrf
 from backend.ai.model_registry import GeminiModelSpec, inspect_model_compatibility
 from backend.ai.provider import AIProvider, ProviderModelUnavailableError
 from backend.ai.runtime_config import AIRuntimeManager, ThinkingLevel
@@ -21,7 +22,11 @@ from backend.dev_intelligence.orchestrator import DevOperationGuard
 from backend.schemas.base import ExecutionMode
 from backend.schemas.health import ProviderStatusResponse
 
-router = APIRouter(prefix="/ai", tags=["ai-runtime"])
+router = APIRouter(
+    prefix="/ai",
+    tags=["ai-runtime"],
+    dependencies=[Depends(get_current_user), Depends(require_csrf)],
+)
 
 
 class ModelCompatibilityInfo(BaseModel):

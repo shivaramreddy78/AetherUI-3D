@@ -10,6 +10,7 @@ import pytest
 from backend.core.config import Settings
 from backend.main import create_app
 from backend.schemas.workspace import WorkspaceCreateRequest
+from backend.tests.auth_test_support import use_test_auth_overrides
 from backend.tests.test_analysis_api_asgi import _build_multipart_body, _encode_sample_image
 from backend.tests.test_fastapi_and_foundation_service import _asgi_request
 from backend.workspace.config import WorkspaceConfig
@@ -27,6 +28,7 @@ async def _asgi_json(
     multipart_body: bytes | None = None,
     multipart_ctype: str | None = None,
 ) -> tuple[int, dict[str, str], dict[str, object]]:
+    use_test_auth_overrides(app)
     headers = [(b"host", b"testserver"), (b"origin", b"http://localhost:5173")]
     raw_body = b""
     if multipart_body is not None and multipart_ctype is not None:

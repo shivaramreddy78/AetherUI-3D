@@ -42,6 +42,7 @@ def initialize_workspace_from_synthesis(
     manager: WorkspaceManager,
     request: WorkspaceInitFromSynthesisRequest,
     settings: Settings,
+    owner_id: str | None = None,
 ) -> WorkspaceProjectResponse:
     """Independently revalidate a Phase 3.3 synthesis bundle and create a bounded workspace."""
     synthesis = request.synthesis_result
@@ -95,7 +96,7 @@ def initialize_workspace_from_synthesis(
 
     digest = _compute_synthesis_digest(synthesis)
     if not request.allow_duplicate_import:
-        duplicate = manager.find_by_source_digest(digest)
+        duplicate = manager.find_by_source_digest(digest, owner_id=owner_id)
         if duplicate is not None:
             raise WorkspaceConflictError(
                 f"Identical synthesis bundle already initialized as project '{duplicate.project_id}'."
@@ -120,4 +121,5 @@ def initialize_workspace_from_synthesis(
         source_digest=digest,
         initial_files=initial_files,
         synthesis_notes=notes,
+        owner_id=owner_id,
     )

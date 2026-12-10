@@ -9,12 +9,14 @@ import type {
   ProjectAnalysisResponse,
   ProjectValidationResponse,
 } from '../types/devIntelligence';
+import { notifyIfSessionExpired, withSessionSecurity } from './requestSecurity';
 
 async function requestDevJson<T>(
   input: string,
   init?: RequestInit
 ): Promise<T> {
-  const response = await fetch(input, init);
+  const response = await fetch(input, withSessionSecurity(init));
+  notifyIfSessionExpired(response);
   let parsed: unknown = null;
   try {
     parsed = await response.json();

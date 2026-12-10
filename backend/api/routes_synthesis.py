@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
+from backend.auth.dependencies import get_current_user, require_csrf
 from backend.ai.provider import AIProvider
 from backend.api.deps import (
     enforce_synthesis_rate_limit,
@@ -31,7 +32,10 @@ from backend.services.code_synthesis_service import (
     synthesize_ui_from_upload,
 )
 
-router = APIRouter(tags=["synthesis"])
+router = APIRouter(
+    tags=["synthesis"],
+    dependencies=[Depends(get_current_user), Depends(require_csrf)],
+)
 
 
 def _parse_list_form_field(

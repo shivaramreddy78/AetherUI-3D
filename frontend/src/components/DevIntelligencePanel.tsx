@@ -161,6 +161,7 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
   const [busyOp, setBusyOp] = useState<string | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<AIRuntimeStatus | null>(null);
   const [runtimeBusy, setRuntimeBusy] = useState(false);
+  const [runtimeStatusError, setRuntimeStatusError] = useState<string | null>(null);
   const [panelError, setPanelError] = useState<PanelFailureState | null>(null);
 
   const [focusInput, setFocusInput] = useState('');
@@ -201,9 +202,12 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
         .getRuntimeStatus(controller.signal)
         .then((res) => {
           setRuntimeStatus(res);
+          setRuntimeStatusError(null);
         })
-        .catch(() => {
-          // Graceful fallback when running against mock test fixtures omitting runtime status
+        .catch((err: unknown) => {
+          if (!controller.signal.aborted) {
+            setRuntimeStatusError(fmtErr(err));
+          }
         });
     }
     return () => {
@@ -618,6 +622,29 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
 
   const modelChoices = runtimeStatus?.supported_models ?? [];
   const hasActiveInCatalog = modelChoices.some((m) => m.model_id === runtimeStatus?.active_model);
+  const runtimeLabel = busyOp
+    ? 'Request In Progress'
+    : runtimeStatus?.availability_status === 'live_available'
+      ? 'Connected — Live Gemini'
+      : runtimeStatus?.availability_status === 'live_missing_credentials'
+        ? 'Not Configured'
+        : runtimeStatus?.availability_status === 'live_unavailable'
+          ? 'Connection Failed'
+          : runtimeStatus?.availability_status === 'mock_ready'
+            ? 'Demo Mode'
+            : runtimeStatus
+              ? 'Ready to Verify'
+              : runtimeStatusError
+                ? 'Connection Failed'
+                : 'Checking AI connection';
+  const runtimeLabelClass =
+    runtimeLabel === 'Connected — Live Gemini'
+      ? 'ws-badge ws-badge-ok'
+      : runtimeLabel === 'Connection Failed'
+        ? 'ws-badge ws-badge-err'
+        : runtimeLabel === 'Not Configured'
+          ? 'ws-badge ws-badge-warn'
+          : 'ws-badge';
 
   return (
     <section
@@ -665,6 +692,7 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
       {runtimeStatus && (
         <div
           data-testid="ai-runtime-strip"
+          className="ws-runtime-strip"
           style={{
             padding: '8px 12px',
             borderBottom: '1px solid var(--border-subtle)',
@@ -677,21 +705,8 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
         >
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
-              <span
-                data-testid="ai-runtime-mode-badge"
-                className={
-                  runtimeStatus.execution_mode === 'live_ai'
-                    ? runtimeStatus.model_verified
-                      ? 'ws-badge ws-badge-ok'
-                      : 'ws-badge ws-badge-warn'
-                    : 'ws-badge'
-                }
-              >
-                {runtimeStatus.execution_mode === 'live_ai'
-                  ? runtimeStatus.model_verified
-                    ? 'Live Gemini (Verified)'
-                    : 'Live Gemini (Unverified)'
-                  : 'Offline Mock'}
+              <span data-testid="ai-runtime-mode-badge" className={runtimeLabelClass} role="status">
+                {runtimeLabel}
               </span>
               <span className={runtimeStatus.api_key_configured ? 'ws-badge ws-badge-ok' : 'ws-badge'}>
                 {runtimeStatus.api_key_configured ? 'Env Key: Ready' : 'Env Key: Missing'}
@@ -783,6 +798,13 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
           {runtimeStatus.active_compatibility.warning && (
             <div style={{ color: 'var(--warn, #fbbf24)' }}>
               {runtimeStatus.active_compatibility.warning}
+            </div>
+          )}
+          {!runtimeStatus && (
+            <div className="ws-runtime-fallback" role={runtimeStatusError ? 'alert' : 'status'}>
+              {runtimeStatusError
+                ? `AI connection status unavailable: ${runtimeStatusError}`
+                : runtimeLabel}
             </div>
           )}
         </div>

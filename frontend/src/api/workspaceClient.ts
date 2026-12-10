@@ -7,6 +7,7 @@ import type {
   WorkspacePreviewResponse,
   WorkspaceProjectResponse,
 } from '../types/workspace';
+import { notifyIfSessionExpired, withSessionSecurity } from './requestSecurity';
 
 export class WorkspaceApiError extends Error {
   readonly statusCode: number;
@@ -34,7 +35,8 @@ export function isAbortError(err: unknown): boolean {
 }
 
 async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(input, init);
+  const response = await fetch(input, withSessionSecurity(init));
+  notifyIfSessionExpired(response);
   let parsed: unknown = null;
   try {
     parsed = await response.json();

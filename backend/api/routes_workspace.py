@@ -10,6 +10,8 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
 from backend.ai.provider import AIProvider
+from backend.auth.dependencies import get_current_user, require_csrf, require_owned_project
+from backend.auth.store import AuthUser
 from backend.api.deps import (
     enforce_synthesis_rate_limit,
     enforce_workspace_rate_limit,
@@ -52,7 +54,11 @@ from backend.workspace.preview_engine import build_isolated_preview
 from backend.workspace.storage import WorkspaceManager
 from backend.workspace.synthesis_handoff import initialize_workspace_from_synthesis
 
-router = APIRouter(prefix="/workspaces", tags=["workspace"])
+router = APIRouter(
+    prefix="/workspaces",
+    tags=["workspace"],
+    dependencies=[Depends(get_current_user), Depends(require_csrf)],
+)
 
 
 @router.get(
@@ -61,10 +67,11 @@ router = APIRouter(prefix="/workspaces", tags=["workspace"])
     dependencies=[Depends(enforce_workspace_rate_limit)],
 )
 def list_workspaces_endpoint(
+    user: AuthUser = Depends(get_current_user),
     manager: WorkspaceManager = Depends(get_workspace_manager),
 ) -> WorkspaceListResponse:
-    """List all managed projects under the controlled workspace root."""
-    return manager.list_projects()
+    """List projects owned by the authenticated account."""
+    return manager.list_projects(owner_id=user.id)
 
 
 @router.post(
@@ -75,10 +82,11 @@ def list_workspaces_endpoint(
 )
 def create_workspace_endpoint(
     payload: WorkspaceCreateRequest,
+    user: AuthUser = Depends(get_current_user),
     manager: WorkspaceManager = Depends(get_workspace_manager),
 ) -> WorkspaceProjectResponse:
     """Create a new blank or starter Phase 4 workspace project."""
-    return manager.create_project(payload)
+    return manager.create_project(payload, owner_id=user.id)
 
 
 @router.post(
@@ -89,6 +97,7 @@ def create_workspace_endpoint(
 )
 def init_workspace_from_synthesis_endpoint(
     payload: WorkspaceInitFromSynthesisRequest,
+    user: AuthUser = Depends(get_current_user),
     manager: WorkspaceManager = Depends(get_workspace_manager),
     settings: Settings = Depends(get_settings),
 ) -> WorkspaceProjectResponse:
@@ -97,6 +106,7 @@ def init_workspace_from_synthesis_endpoint(
         manager=manager,
         request=payload,
         settings=settings,
+        owner_id=user.id,
     )
 
 
@@ -128,6 +138,7 @@ async def synthesize_and_init_workspace_endpoint(
     provider: AIProvider = Depends(get_ai_provider),
     concurrency_guard: SynthesisConcurrencyGuard = Depends(get_synthesis_concurrency_guard),
     manager: WorkspaceManager = Depends(get_workspace_manager),
+    user: AuthUser = Depends(get_current_user),
 ) -> WorkspaceProjectResponse:
     """Execute Phase 3.3 synthesis server-side and initialize a validated workspace."""
     try:
@@ -177,6 +188,7 @@ async def synthesize_and_init_workspace_endpoint(
                 allow_duplicate_import=allow_duplicate_import,
             ),
             settings=settings,
+            owner_id=user.id,
         )
     )
 
@@ -184,7 +196,7 @@ async def synthesize_and_init_workspace_endpoint(
 @router.get(
     "/{project_id}",
     response_model=WorkspaceProjectResponse,
-    dependencies=[Depends(enforce_workspace_rate_limit)],
+    dependencies=[Depends(enforce_workspace_rate_limit), Depends(require_owned_project)],
 )
 def open_workspace_endpoint(
     project_id: str,
@@ -197,7 +209,7 @@ def open_workspace_endpoint(
 @router.patch(
     "/{project_id}",
     response_model=WorkspaceProjectResponse,
-    dependencies=[Depends(enforce_workspace_rate_limit)],
+    dependencies=[Depends(enforce_workspace_rate_limit), Depends(require_owned_project)],
 )
 def rename_workspace_endpoint(
     project_id: str,
@@ -215,7 +227,7 @@ def rename_workspace_endpoint(
 @router.post(
     "/{project_id}/reset",
     response_model=WorkspaceProjectResponse,
-    dependencies=[Depends(enforce_workspace_rate_limit)],
+    dependencies=[Depends(enforce_workspace_rate_limit), Depends(require_owned_project)],
 )
 def reset_workspace_endpoint(
     project_id: str,
@@ -229,7 +241,7 @@ def reset_workspace_endpoint(
 @router.delete(
     "/{project_id}",
     response_model=WorkspaceDeleteResponse,
-    dependencies=[Depends(enforce_workspace_rate_limit)],
+    dependencies=[Depends(enforce_workspace_rate_limit), Depends(require_owned_project)],
 )
 def delete_workspace_endpoint(
     project_id: str,
@@ -244,7 +256,7 @@ def delete_workspace_endpoint(
 @router.get(
     "/{project_id}/tree",
     response_model=WorkspaceProjectResponse,
-    dependencies=[Depends(enforce_workspace_rate_limit)],
+    dependencies=[Depends(enforce_workspace_rate_limit), Depends(require_owned_project)],
 )
 def refresh_tree_endpoint(
     project_id: str,
@@ -257,7 +269,7 @@ def refresh_tree_endpoint(
 @router.get(
     "/{project_id}/file",
     response_model=WorkspaceFileContentResponse,
-    dependencies=[Depends(enforce_workspace_rate_limit)],
+    dependencies=[Depends(enforce_workspace_rate_limit), Depends(require_owned_project)],
 )
 def read_workspace_file_endpoint(
     project_id: str,
@@ -272,7 +284,7 @@ def read_workspace_file_endpoint(
     "/{project_id}/files",
     status_code=201,
     response_model=WorkspaceProjectResponse,
-    dependencies=[Depends(enforce_workspace_rate_limit)],
+    dependencies=[Depends(enforce_workspace_rate_limit), Depends(require_owned_project)],
 )
 def create_workspace_entry_endpoint(
     project_id: str,
@@ -292,7 +304,7 @@ def create_workspace_entry_endpoint(
 @router.put(
     "/{project_id}/files",
     response_model=WorkspaceFileContentResponse,
-    dependencies=[Depends(enforce_workspace_rate_limit)],
+    dependencies=[Depends(enforce_workspace_rate_limit), Depends(require_owned_project)],
 )
 def save_workspace_file_endpoint(
     project_id: str,
@@ -306,7 +318,7 @@ def save_workspace_file_endpoint(
 @router.put(
     "/{project_id}/files/batch",
     response_model=WorkspaceBatchSaveResponse,
-    dependencies=[Depends(enforce_workspace_rate_limit)],
+    dependencies=[Depends(enforce_workspace_rate_limit), Depends(require_owned_project)],
 )
 def batch_save_workspace_files_endpoint(
     project_id: str,
@@ -320,7 +332,7 @@ def batch_save_workspace_files_endpoint(
 @router.post(
     "/{project_id}/files/move",
     response_model=WorkspaceProjectResponse,
-    dependencies=[Depends(enforce_workspace_rate_limit)],
+    dependencies=[Depends(enforce_workspace_rate_limit), Depends(require_owned_project)],
 )
 def move_workspace_entry_endpoint(
     project_id: str,
@@ -339,7 +351,7 @@ def move_workspace_entry_endpoint(
 @router.delete(
     "/{project_id}/files",
     response_model=WorkspaceProjectResponse,
-    dependencies=[Depends(enforce_workspace_rate_limit)],
+    dependencies=[Depends(enforce_workspace_rate_limit), Depends(require_owned_project)],
 )
 def delete_workspace_entry_endpoint(
     project_id: str,
@@ -354,7 +366,7 @@ def delete_workspace_entry_endpoint(
 @router.post(
     "/{project_id}/preview",
     response_model=WorkspacePreviewResponse,
-    dependencies=[Depends(enforce_workspace_rate_limit)],
+    dependencies=[Depends(enforce_workspace_rate_limit), Depends(require_owned_project)],
 )
 def build_workspace_preview_endpoint(
     project_id: str,

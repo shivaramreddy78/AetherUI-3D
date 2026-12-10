@@ -225,6 +225,42 @@ describe('AetherUI 3D Phase 4 Workspace App', () => {
     cleanup();
   });
 
+  it('shows the first-project welcome actions when no workspace exists', async () => {
+    const user = userEvent.setup();
+    mockedClient.listProjects.mockResolvedValue({ projects: [], total_count: 0 });
+
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'AETHERUI 3D' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create New Project' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Open Existing Project' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Synthesize from Screenshot' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Create New Project' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Create Workspace Project');
+  });
+
+  it('shows account identity and provides a functional sign-out action', async () => {
+    const user = userEvent.setup();
+    const onLogout = vi.fn();
+    render(
+      <App
+        currentUser={{
+          id: 'user-id',
+          email: 'developer@example.com',
+          created_at_utc: '2025-01-01T00:00:00Z',
+        }}
+        onLogout={onLogout}
+      />
+    );
+
+    await screen.findByLabelText('Source editor for index.html');
+    await user.click(screen.getByRole('button', { name: 'Account menu for developer@example.com' }));
+    expect(screen.getByText('developer@example.com')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(onLogout).toHaveBeenCalledOnce();
+  });
+
   it('loads workspace, renders hierarchical tree, opens editor, and enforces empty iframe sandbox=""', async () => {
     render(<App />);
 

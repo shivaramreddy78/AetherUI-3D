@@ -377,7 +377,7 @@ class WorkspaceManager:
             previewable=previewable,
         )
 
-    def list_projects(self) -> WorkspaceListResponse:
+    def list_projects(self, *, owner_id: str | None = None) -> WorkspaceListResponse:
         self._ensure_root_dirs()
         projects: list[WorkspaceProjectMetadata] = []
         for mpath in sorted(self._meta_dir.glob("proj_*.json")):
@@ -393,6 +393,8 @@ class WorkspaceManager:
                     continue
                 try:
                     raw = self._load_raw_manifest(pid)
+                    if owner_id is not None and raw.get("owner_id") != owner_id:
+                        continue
                     file_count, total_bytes, html_paths = self._scan_summary_counts(
                         self._files_root(pid)
                     )
@@ -411,7 +413,12 @@ class WorkspaceManager:
         projects.sort(key=lambda p: p.updated_at_utc, reverse=True)
         return WorkspaceListResponse(projects=projects, total_count=len(projects))
 
-    def find_by_source_digest(self, digest: str) -> WorkspaceProjectMetadata | None:
+    def find_by_source_digest(
+        self,
+        digest: str,
+        *,
+        owner_id: str | None = None,
+    ) -> WorkspaceProjectMetadata | None:
         self._ensure_root_dirs()
         for mpath in sorted(self._meta_dir.glob("proj_*.json")):
             if mpath.name.endswith(".snapshot.json"):
@@ -427,6 +434,8 @@ class WorkspaceManager:
                 try:
                     raw = self._load_raw_manifest(pid)
                 except (WorkspaceNotFoundError, WorkspaceValidationError, ValueError):
+                    continue
+                if owner_id is not None and raw.get("owner_id") != owner_id:
                     continue
                 if raw.get("source_digest") == digest:
                     file_count, total_bytes, html_paths = self._scan_summary_counts(
@@ -448,6 +457,7 @@ class WorkspaceManager:
         source_digest: str | None = None,
         initial_files: dict[str, str] | None = None,
         synthesis_notes: list[str] | None = None,
+        owner_id: str | None = None,
     ) -> WorkspaceProjectResponse:
         with self._global_lock:
             self._ensure_root_dirs()
@@ -514,6 +524,8 @@ class WorkspaceManager:
                 "updated_at_utc": now_iso,
                 "synthesis_notes": list(synthesis_notes or []),
             }
+            if owner_id is not None:
+                manifest["owner_id"] = owner_id
             self._save_raw_manifest(project_id, manifest)
 
             if initial_files is not None:
@@ -531,6 +543,29 @@ class WorkspaceManager:
                     "file_mapping": mapping,
                 }
             )
+
+    def assert_project_owner(self, project_id: str, owner_id: str) -> None:
+        """Hide projects not owned by the authenticated account as not found."""
+        with self._lock_for(project_id):
+            raw = self._load_raw_manifest(project_id)
+            if raw.get("owner_id") != owner_id:
+                raise WorkspaceNotFoundError("Workspace project not found.")
+
+    def get_project_owner(self, project_id: str) -> str | None:
+        """Return the manifest owner for explicit administrative migration checks."""
+        with self._lock_for(project_id):
+            raw = self._load_raw_manifest(project_id)
+            owner_id = raw.get("owner_id")
+            return str(owner_id) if isinstance(owner_id, str) else None
+
+    def assign_legacy_project_owner(self, project_id: str, owner_id: str) -> None:
+        """Explicitly assign an unowned legacy project; never overwrite an existing owner."""
+        with self._lock_for(project_id):
+            raw = self._load_raw_manifest(project_id)
+            if raw.get("owner_id") is not None:
+                raise WorkspaceConflictError("Workspace project already has an owner.")
+            raw["owner_id"] = owner_id
+            self._save_raw_manifest(project_id, raw)
 
     def _open_project_unlocked(
         self,

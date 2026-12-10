@@ -16,6 +16,7 @@ from backend.api.deps import get_ai_provider
 from backend.core.config import Settings
 from backend.main import create_app
 from backend.schemas.analysis import VisualAnalysisRequest
+from backend.tests.auth_test_support import use_test_auth_overrides
 
 
 def _build_multipart_body(
@@ -55,6 +56,7 @@ async def _asgi_post(
     body: bytes,
     content_type: str,
 ) -> tuple[int, dict[str, str], dict[str, object]]:
+    use_test_auth_overrides(app)
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},

@@ -16,7 +16,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.ai.provider import AIProviderError
 from backend.ai.runtime_config import AIRuntimeManager
+from backend.auth.store import AuthStore
 from backend.api.router import api_router
+from backend.api.routes_srs import router as srs_router
 from backend.core.config import Settings, load_settings
 from backend.core.logging import configure_logging
 from backend.core.security import (
@@ -244,6 +246,7 @@ def create_app(
         redoc_url=None if resolved_settings.is_production else "/redoc",
     )
     application.state.settings = resolved_settings
+    application.state.auth_store = AuthStore(resolved_settings.auth_database_path)
     application.state.rate_limiter = SlidingWindowRateLimiter(
         max_requests=resolved_settings.rate_limit_rpm,
         window_seconds=60.0,
@@ -275,7 +278,7 @@ def create_app(
         allow_origins=list(resolved_settings.cors_origins),
         allow_credentials=allow_credentials,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization"],
+        allow_headers=["Content-Type", "Authorization", "X-CSRF-Token"],
     )
 
     _register_exception_handlers(application)
@@ -308,6 +311,7 @@ def create_app(
         return response
 
     application.include_router(api_router)
+    application.include_router(srs_router)
     return application
 
 
