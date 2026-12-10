@@ -22,7 +22,7 @@ def _make_app(tmp_path: Path, *, demo_mock: bool = True, api_key: str | None = N
         demo_mock_mode=demo_mock,
         gemini_api_key=SecretStr(api_key) if api_key else None,
     )
-    ws_cfg = WorkspaceConfig(workspace_root=tmp_path / "workspaces")
+    ws_cfg = WorkspaceConfig(workspace_root_dir=tmp_path / "workspaces")
     return create_app(settings=settings, workspace_config=ws_cfg)
 
 
