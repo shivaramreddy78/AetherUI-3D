@@ -469,7 +469,7 @@ describe('Phase 5 AI Engineering Frontend Integration', () => {
 
     await waitFor(() => expect(screen.queryByText('STALE ALPHA RESULT')).not.toBeInTheDocument());
 
-    // Verify API errors surface safely via alert banner AND inline Retry recovers cleanly
+    // Keep provider errors in the AI panel and offer a retry without a duplicate global banner.
     mockedDev.analyzeProject.mockRejectedValueOnce(
       new WorkspaceApiError(504, 'PROVIDER_TIMEOUT', 'Upstream Gemini timed out.')
     );
@@ -510,8 +510,8 @@ describe('Phase 5 AI Engineering Frontend Integration', () => {
       execution_performed: false,
     });
     await user.click(screen.getByRole('button', { name: /Analyze Project/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('[PROVIDER_TIMEOUT] Upstream Gemini timed out.');
     const inlineErr = await screen.findByTestId('dev-inline-error');
+    expect(await screen.findByRole('alert')).toBe(inlineErr);
     expect(inlineErr).toHaveTextContent('Upstream Gemini timed out.');
     await user.click(within(inlineErr).getByRole('button', { name: /Retry/i }));
     expect(await screen.findByText('Recovered after retry.')).toBeInTheDocument();

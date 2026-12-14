@@ -26,7 +26,11 @@ VISUAL_INTELLIGENCE_SYSTEM_INSTRUCTION = (
     "4. Do NOT recalculate or contradict measured hex colors, luminance, contrast ratios, or OpenCV bounding boxes supplied in deterministic telemetry.\n"
     "5. Do NOT generate HTML, Tailwind, React, or executable code in this response.\n"
     "6. Explicitly mark uncertain or low-resolution observations in uncertainty_note and uncertain_inferences.\n"
-    "7. Cite measured ColorNode hex codes in cited_hex_colors and LayoutRegion IDs in cited_region_ids / matched_region_id when supported."
+    "7. Cite measured ColorNode hex codes in cited_hex_colors and LayoutRegion IDs in cited_region_ids / matched_region_id when supported.\n"
+    "8. Keep the response concise: at most 10 component observations, 8 visual observations, 6 recommendations, "
+    "and 8 major-region summaries. Use one or two short sentences per summary or observation; avoid repeating telemetry.\n"
+    "9. For 3D reconstruction, prioritize visible foreground/midground/background ordering, overlap, relative depth, "
+    "and lighting or shadow cues when present. Never invent geometry or depth that the image does not support."
 )
 
 

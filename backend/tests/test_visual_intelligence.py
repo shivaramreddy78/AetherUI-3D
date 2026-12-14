@@ -116,6 +116,12 @@ def _valid_gemini_payload(
 class TestMockAndDeterministicIntelligence:
     """Verify deterministic mock mode, provenance, and confidence constraints."""
 
+    def test_live_visual_prompt_bounds_output_without_dropping_spatial_cues(self) -> None:
+        assert "at most 10 component observations" in VISUAL_INTELLIGENCE_SYSTEM_INSTRUCTION
+        assert "8 visual observations, 6 recommendations" in VISUAL_INTELLIGENCE_SYSTEM_INSTRUCTION
+        assert "foreground/midground/background ordering" in VISUAL_INTELLIGENCE_SYSTEM_INSTRUCTION
+        assert "Never invent geometry or depth" in VISUAL_INTELLIGENCE_SYSTEM_INSTRUCTION
+
     @pytest.mark.anyio
     async def test_mock_mode_is_deterministic_and_uses_mock_simulated_provenance(self) -> None:
         settings = Settings(demo_mock_mode=True, gemini_api_key=None)
@@ -387,6 +393,7 @@ class TestLiveGeminiMultimodalIntegration:
         assert isinstance(cfg.response_json_schema, dict)
         assert "additionalProperties" not in str(cfg.response_json_schema)
         assert "composition_summary" in cfg.response_json_schema.get("properties", {})
+        assert cfg.thinking_config is None
 
         assert result.provider_metadata.execution_mode == "live_ai"
         assert result.provider_metadata.ai_called is True

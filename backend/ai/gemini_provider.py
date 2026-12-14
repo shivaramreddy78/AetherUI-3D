@@ -18,7 +18,11 @@ from google.genai import types as genai_types
 from PIL import Image
 from pydantic import BaseModel, ValidationError
 
-from backend.ai.model_registry import inspect_model_compatibility, normalize_model_id
+from backend.ai.model_registry import (
+    default_fallback_model,
+    inspect_model_compatibility,
+    normalize_model_id,
+)
 from backend.ai.provider import (
     AIProviderError,
     ProviderConfigurationError,
@@ -112,6 +116,32 @@ _ModelT = TypeVar("_ModelT", bound=BaseModel)
 MAX_PROMPT_CHARS = 180_000
 MAX_RESPONSE_CHARS = 512 * 1024
 MAX_IMAGE_PNG_BYTES = 10 * 1024 * 1024
+MIN_GEMINI_REQUEST_TIMEOUT_SECONDS = 10.0
+_GEMINI_SCHEMA_NON_STRUCTURAL_KEYS = frozenset(
+    {
+        "additionalProperties",
+        "default",
+        "deprecated",
+        "description",
+        "examples",
+        "exclusiveMaximum",
+        "exclusiveMinimum",
+        "maximum",
+        "maxItems",
+        "maxLength",
+        "maxProperties",
+        "minimum",
+        "minItems",
+        "minLength",
+        "minProperties",
+        "multipleOf",
+        "pattern",
+        "readOnly",
+        "title",
+        "uniqueItems",
+        "writeOnly",
+    }
+)
 
 _MEDIA_RESOLUTION_MAP: dict[str, genai_types.MediaResolution] = {
     "low": genai_types.MediaResolution.MEDIA_RESOLUTION_LOW,
@@ -201,13 +231,20 @@ def _extract_telemetry(
 
 
 def _sanitize_gemini_json_schema(node: object) -> object:
-    """Recursively strip 'additionalProperties' unsupported by Gemini REST response_schema."""
+    """Keep structural schema fields; the complete Pydantic model validates output locally."""
     if isinstance(node, dict):
-        return {
-            k: _sanitize_gemini_json_schema(v)
-            for k, v in node.items()
-            if k != "additionalProperties"
-        }
+        sanitized: dict[object, object] = {}
+        for key, value in node.items():
+            if key in _GEMINI_SCHEMA_NON_STRUCTURAL_KEYS:
+                continue
+            if key in {"properties", "$defs", "definitions"} and isinstance(value, dict):
+                sanitized[key] = {
+                    name: _sanitize_gemini_json_schema(schema)
+                    for name, schema in value.items()
+                }
+            else:
+                sanitized[key] = _sanitize_gemini_json_schema(value)
+        return sanitized
     if isinstance(node, list):
         return [_sanitize_gemini_json_schema(item) for item in node]
     return node
@@ -399,8 +436,14 @@ class GeminiProvider:
                 return ProviderModelUnavailableError(
                     "Configured Gemini model was not found or is unavailable for this API key."
                 )
+            safe_status = (
+                f"HTTP {status}"
+                if isinstance(status, int) and not isinstance(status, bool)
+                else "an HTTP error"
+            )
             return ProviderResponseError(
-                f"Gemini API rejected request: {sanitize_error_message(exc)}"
+                f"Gemini API rejected the generation request ({safe_status}). "
+                "Check the selected model and generation settings."
             )
         if isinstance(exc, genai_errors.ServerError):
             return ProviderUnavailableError(
@@ -438,6 +481,103 @@ class GeminiProvider:
                 thinking_level=resolved_thinking,  # type: ignore[arg-type]
             )
         return genai_types.GenerateContentConfig(**kwargs)  # type: ignore[arg-type]
+
+    async def _execute_structured_with_fallback(
+        self,
+        *,
+        model_id: str,
+        contents: list[object],
+        system_instruction: str,
+        response_schema: type[_ModelT],
+        max_output_tokens: int,
+        thinking_level: str | None,
+        timeout_seconds: float,
+        max_retries: int,
+    ) -> tuple[_ModelT, ProviderUsageTelemetry]:
+        fallback_raw = self._settings.gemini_fallback_model or default_fallback_model(model_id)
+        try:
+            fallback_model_id = normalize_model_id(fallback_raw)
+        except ValueError as exc:
+            raise ProviderModelUnavailableError(
+                "Configured Gemini fallback model identifier is invalid."
+            ) from exc
+        has_fallback = fallback_model_id != model_id
+
+        primary_config = self._build_generate_config(
+            model_id=model_id,
+            system_instruction=system_instruction,
+            response_schema=response_schema,
+            max_output_tokens=max_output_tokens,
+            thinking_level=thinking_level,
+        )
+        started_at = time.monotonic()
+        deadline = started_at + timeout_seconds
+        if has_fallback:
+            fallback_reserve = timeout_seconds * 0.6
+            primary_deadline = deadline - fallback_reserve
+            primary_timeout = primary_deadline - started_at
+            if primary_timeout < MIN_GEMINI_REQUEST_TIMEOUT_SECONDS:
+                raise ProviderTimeoutError(
+                    "Synthesis timeout must provide at least 10 seconds each for primary and fallback models."
+                )
+        else:
+            primary_deadline = deadline
+
+        try:
+            primary_remaining = primary_deadline - time.monotonic()
+            if primary_remaining < MIN_GEMINI_REQUEST_TIMEOUT_SECONDS:
+                raise ProviderTimeoutError(
+                    "Insufficient timeout budget remains for the primary Gemini model."
+                )
+            return await self._execute_with_bounded_retries(
+                model_id=model_id,
+                contents=contents,
+                config=primary_config,
+                response_schema=response_schema,
+                timeout_seconds=primary_remaining,
+                max_retries=max_retries,
+            )
+        except (ProviderUnavailableError, ProviderTimeoutError) as primary_exc:
+            if not has_fallback:
+                raise
+
+            fallback_remaining = deadline - time.monotonic()
+            if fallback_remaining < MIN_GEMINI_REQUEST_TIMEOUT_SECONDS:
+                raise
+
+            _logger.warning(
+                "Gemini primary model failed; attempting one fallback: primary_model=%s "
+                "fallback_model=%s primary_error_code=%s",
+                model_id,
+                fallback_model_id,
+                primary_exc.error_code,
+            )
+            fallback_config = self._build_generate_config(
+                model_id=fallback_model_id,
+                system_instruction=system_instruction,
+                response_schema=response_schema,
+                max_output_tokens=max_output_tokens,
+                thinking_level=thinking_level,
+            )
+            try:
+                return await self._execute_with_bounded_retries(
+                    model_id=fallback_model_id,
+                    contents=contents,
+                    config=fallback_config,
+                    response_schema=response_schema,
+                    timeout_seconds=fallback_remaining,
+                    max_retries=0,
+                )
+            except AIProviderError as fallback_exc:
+                _logger.error(
+                    "Gemini fallback model failed: primary_model=%s primary_error_code=%s "
+                    "fallback_model=%s fallback_error_code=%s",
+                    model_id,
+                    primary_exc.error_code,
+                    fallback_model_id,
+                    fallback_exc.error_code,
+                )
+                raise
 
     def _compute_backoff_seconds(self, attempt: int, remaining_budget: float) -> float:
         base = min(self._retry_policy.initial_delay_seconds, 0.25) * (
@@ -690,6 +830,10 @@ class GeminiProvider:
         for attempt in range(max_attempts):
             elapsed = time.monotonic() - started_wall
             remaining = max(0.5, timeout_seconds - elapsed)
+            if remaining < MIN_GEMINI_REQUEST_TIMEOUT_SECONDS:
+                raise ProviderTimeoutError(
+                    "Gemini generation requires at least 10 seconds of remaining request time."
+                )
             try:
                 parsed, telemetry = await self._invoke_structured_once(
                     model_id=model_id,
@@ -722,11 +866,20 @@ class GeminiProvider:
                     _extract_gemini_error_metadata(original_exc)
                 )
                 remaining_after = timeout_seconds - (time.monotonic() - started_wall)
-                if attempt + 1 >= max_attempts or remaining_after <= 0.25:
+                if (
+                    attempt + 1 >= max_attempts
+                    or remaining_after < MIN_GEMINI_REQUEST_TIMEOUT_SECONDS
+                ):
+                    stop_reason = (
+                        "attempt_limit"
+                        if attempt + 1 >= max_attempts
+                        else "insufficient_timeout_budget"
+                    )
                     _logger.warning(
                         "Gemini generation attempt failed: exception=%s http_status=%s "
                         "category=%s provider_status=%s provider_reason=%s "
-                        "provider_retry_delay_seconds=%s model=%s attempt=%d/%d outcome=stop",
+                        "provider_retry_delay_seconds=%s model=%s attempt=%d/%d "
+                        "outcome=stop stop_reason=%s",
                         exception_name,
                         status_code if status_code is not None else "none",
                         failure_category,
@@ -740,6 +893,7 @@ class GeminiProvider:
                         model_id,
                         attempt + 1,
                         max_attempts,
+                        stop_reason,
                     )
                     raise
                 delay = self._compute_backoff_seconds(attempt, remaining_after)
@@ -809,18 +963,13 @@ class GeminiProvider:
         )
         eff_retries = self._retry_policy.max_retries if max_retries is None else max_retries
 
-        config = self._build_generate_config(
+        return await self._execute_structured_with_fallback(
             model_id=target_model,
+            contents=[prompt_text],
             system_instruction=system_instruction,
             response_schema=response_schema,
             max_output_tokens=eff_tokens,
             thinking_level=thinking_level,
-        )
-        return await self._execute_with_bounded_retries(
-            model_id=target_model,
-            contents=[prompt_text],
-            config=config,
-            response_schema=response_schema,
             timeout_seconds=eff_timeout,
             max_retries=eff_retries,
         )
@@ -867,17 +1016,13 @@ class GeminiProvider:
             mime_type="image/png",
             media_resolution=resolved_resolution,
         )
-        config = self._build_generate_config(
+        parsed, _ = await self._execute_structured_with_fallback(
             model_id=target_model,
+            contents=[image_part, prompt_text],
             system_instruction=system_instruction,
             response_schema=response_schema,
             max_output_tokens=self._settings.ai_max_output_tokens,
-        )
-        parsed, _ = await self._execute_with_bounded_retries(
-            model_id=target_model,
-            contents=[image_part, prompt_text],
-            config=config,
-            response_schema=response_schema,
+            thinking_level=None,
             timeout_seconds=self._settings.ai_timeout_seconds,
             max_retries=self._retry_policy.max_retries,
         )

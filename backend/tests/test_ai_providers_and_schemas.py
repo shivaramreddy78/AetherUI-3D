@@ -23,6 +23,7 @@ from backend.ai import (
 from backend.ai.gemini_provider import (
     _extract_gemini_error_metadata,
     _gemini_exception_diagnostics,
+    _sanitize_gemini_json_schema,
 )
 from backend.core.config import Settings
 from backend.schemas import (
@@ -73,6 +74,32 @@ class TestBackwardCompatibleSchemas:
                 supporting_evidence=[],
                 provenance="mock_simulated",
             )
+
+    def test_gemini_schema_sanitizer_keeps_structure_and_drops_local_constraints(self) -> None:
+        from backend.schemas.dev_intelligence import GeminiProjectAnalysisPayload
+        from backend.schemas.visual_intelligence import GeminiVisualIntelligencePayload
+
+        schema = _sanitize_gemini_json_schema(GeminiProjectAnalysisPayload.model_json_schema())
+        visual_schema = _sanitize_gemini_json_schema(GeminiVisualIntelligencePayload.model_json_schema())
+
+        assert isinstance(schema, dict)
+        assert schema["type"] == "object"
+        assert schema["required"] == ["architecture_summary"]
+        properties = schema["properties"]
+        assert set(properties) == {
+            "architecture_summary",
+            "key_modules",
+            "potential_risks",
+            "recommendations",
+        }
+        assert properties["key_modules"] == {"type": "array", "items": {"type": "string"}}
+        assert "additionalProperties" not in str(schema)
+        assert "description" not in str(schema)
+        assert "maxLength" not in str(schema)
+        assert "maxItems" not in str(schema)
+        assert isinstance(visual_schema, dict)
+        recommendation = visual_schema["$defs"]["GeminiRecommendationDraft"]
+        assert "title" in recommendation["properties"]
 
 
 class TestMockAndGeminiProviders:
@@ -187,10 +214,16 @@ class TestMockAndGeminiProviders:
             provider.normalize_error(genai_errors.ClientError(401, {"error": {"message": "bad key"}}, None)),
             ProviderConfigurationError,
         )
-        assert isinstance(
-            provider.normalize_error(genai_errors.ClientError(400, {"error": {"message": "bad req"}}, None)),
-            ProviderResponseError,
+        rejected = provider.normalize_error(
+            genai_errors.ClientError(
+                400,
+                {"error": {"message": "private provider response body"}},
+                None,
+            )
         )
+        assert isinstance(rejected, ProviderResponseError)
+        assert "HTTP 400" in str(rejected)
+        assert "private provider response body" not in str(rejected)
         assert isinstance(
             provider.normalize_error(genai_errors.ServerError(503, {"error": {"message": "down"}}, None)),
             ProviderUnavailableError,

@@ -35,6 +35,15 @@ class GeminiModelSpec(BaseModel):
 
 _SUPPORTED_MODELS: tuple[GeminiModelSpec, ...] = (
     GeminiModelSpec(
+        model_id="gemini-3.5-flash",
+        display_name="Gemini 3.5 Flash",
+        tier="balanced",
+        catalog_status="recommended",
+        supports_thinking_level=False,
+        recommended_for=["code_generation", "project_analysis", "low_latency"],
+        notes="Flash model for project analysis and code tasks using provider-default reasoning.",
+    ),
+    GeminiModelSpec(
         model_id="gemini-4-hydrogen",
         display_name="Gemini 4 Hydrogen",
         tier="balanced",
@@ -66,10 +75,10 @@ _SUPPORTED_MODELS: tuple[GeminiModelSpec, ...] = (
         display_name="Gemini 3.8 Flash",
         tier="balanced",
         catalog_status="supported",
+        supports_thinking_level=False,
         recommended_for=["agentic_workflows", "visual_intelligence"],
         notes=(
-            "Baseline Flash model configured by default environment settings; "
-            "run remote verification to confirm entitlement on your API key."
+            "Flash model for agentic workflows and visual intelligence using provider-default reasoning."
         ),
     ),
     GeminiModelSpec(
@@ -136,6 +145,14 @@ def normalize_model_id(raw_model: str) -> str:
             "digits, '.', '-', or '_'."
         )
     return cleaned
+
+
+def default_fallback_model(primary_model: str) -> str:
+    """Choose the other verified Flash candidate as a single fallback."""
+    normalized = normalize_model_id(primary_model)
+    if normalized == "gemini-3.5-flash":
+        return "gemini-3.8-flash"
+    return "gemini-3.5-flash"
 
 
 def list_supported_models() -> list[GeminiModelSpec]:

@@ -1,5 +1,19 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FolderPlus, Pencil, RefreshCw, RotateCcw, ScanLine, Sparkles, Trash2, X } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Clock3,
+  FileCode2,
+  FolderOpen,
+  FolderPlus,
+  Home,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+  ScanLine,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { AuthUser } from './api/authClient';
 import { WorkspaceApiError, isAbortError, workspaceClient } from './api/workspaceClient';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -34,7 +48,30 @@ type PendingConfirm =
   | { kind: 'delete_entry'; path: string; entryKind: 'file' | 'folder' }
   | { kind: 'discard_tab'; path: string }
   | { kind: 'switch_project'; targetProjectId: string }
+  | { kind: 'dashboard' }
   | null;
+
+function formatDashboardDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Recently updated';
+  return `Updated ${new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+  }).format(date)}`;
+}
+
+function sourceModeLabel(sourceMode: WorkspaceProjectMetadata['source_mode']): string {
+  switch (sourceMode) {
+    case 'blank':
+      return 'Blank workspace';
+    case 'starter':
+      return 'Starter project';
+    case 'synthesis_mock':
+      return 'Screenshot synthesis';
+    case 'synthesis_live':
+      return 'AI synthesis';
+  }
+}
 
 function formatError(err: unknown): string {
   if (err instanceof WorkspaceApiError) {
@@ -110,6 +147,15 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
         tabs.filter((tab) => tab.draftContent !== tab.savedContent).map((tab) => tab.path)
       ),
     [tabs]
+  );
+
+  const dashboardProjects = useMemo(
+    () => [...projects].sort((a, b) => b.updated_at_utc.localeCompare(a.updated_at_utc)),
+    [projects]
+  );
+  const dashboardFileCount = useMemo(
+    () => projects.reduce((total, project) => total + project.file_count, 0),
+    [projects]
   );
 
   useEffect(() => {
@@ -300,10 +346,12 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
         const list = await workspaceClient.listProjects();
         if (cancelled) return;
         setProjects(list.projects);
-        if (list.projects.length > 0) {
+        if (list.projects.length > 0 && !currentUser) {
           await openProjectById(list.projects[0].project_id);
-        } else {
+        } else if (list.projects.length === 0) {
           setStatusMessage('No projects yet — create or synthesize one to begin.');
+        } else {
+          setStatusMessage('Dashboard ready');
         }
       } catch (err) {
         if (!cancelled) {
@@ -317,7 +365,7 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
     return () => {
       cancelled = true;
     };
-  }, [openProjectById]);
+  }, [currentUser, openProjectById]);
 
   const handleSelectFile = useCallback(
     (path: string) => {
@@ -557,6 +605,35 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
     void openProjectById(targetProjectId);
   };
 
+  const clearProjectForDashboard = () => {
+    projectEpochRef.current += 1;
+    fileReqSeqRef.current += 1;
+    previewReqSeqRef.current += 1;
+    openAbortRef.current?.abort();
+    fileAbortRef.current?.abort();
+    previewAbortRef.current?.abort();
+    setProjectData(null);
+    setTabs([]);
+    setActiveTabPath(null);
+    setSelectedPath(null);
+    setPreview(null);
+    setSelectedPreviewEntry(null);
+    selectedPreviewEntryRef.current = null;
+    setLoadingFile(false);
+    setLoadingPreview(false);
+    setErrorBanner(null);
+    setRightPaneMode('preview');
+    setStatusMessage('Dashboard ready');
+  };
+
+  const handleReturnToDashboard = () => {
+    if (dirtyPaths.size > 0) {
+      setPendingConfirm({ kind: 'dashboard' });
+      return;
+    }
+    clearProjectForDashboard();
+  };
+
   const handleCreateProject = async (payload: {
     name: string;
     description: string;
@@ -681,6 +758,11 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
     if (!pendingConfirm) return;
     const action = pendingConfirm;
     setPendingConfirm(null);
+
+    if (action.kind === 'dashboard') {
+      clearProjectForDashboard();
+      return;
+    }
 
     if (action.kind === 'discard_tab') {
       setTabs((prev) => {
@@ -908,6 +990,14 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
           danger: true,
           confirmLabel: 'Switch & Discard',
         };
+      case 'dashboard':
+        return {
+          open: true,
+          title: 'Return to Dashboard',
+          message: `Return to the dashboard and discard ${dirtyPaths.size} unsaved file(s)?`,
+          danger: true,
+          confirmLabel: 'Discard & Continue',
+        };
     }
   }, [pendingConfirm, dirtyPaths.size]);
 
@@ -926,59 +1016,79 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
           <div className="ws-brand-mark" aria-hidden="true">
             A3
           </div>
-          <span className="ws-brand-title">AetherUI 3D Workspace</span>
+          <div className="ws-brand-copy">
+            <span className="ws-brand-title">AetherUI 3D</span>
+            <span className="ws-brand-subtitle">Development workspace</span>
+          </div>
         </div>
 
-        <div className="ws-project-bar">
-          <select
-            className="ws-select"
-            aria-label="Active workspace project"
-            value={activeProjectId ?? ''}
-            disabled={busy || projects.length === 0}
-            onChange={(e) => handleProjectSelectChange(e.target.value)}
-          >
-            {projects.length === 0 ? (
-              <option value="">No projects</option>
-            ) : (
-              projects.map((p) => (
-                <option key={p.project_id} value={p.project_id}>
-                  {p.name} ({p.file_count} files)
-                </option>
-              ))
-            )}
-          </select>
+        {(projectData || !currentUser) && <div className="ws-project-bar">
+          <label className="ws-project-picker">
+            <span>Workspace</span>
+            <select
+              className="ws-select"
+              aria-label="Active workspace project"
+              value={activeProjectId ?? ''}
+              disabled={busy || projects.length === 0}
+              onChange={(e) => handleProjectSelectChange(e.target.value)}
+            >
+              {projects.length === 0 ? (
+                <option value="">No projects yet</option>
+              ) : (
+                projects.map((p) => (
+                  <option key={p.project_id} value={p.project_id}>
+                    {p.name} ({p.file_count} files)
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
 
-          <button
-            type="button"
-            className="ws-btn ws-btn-primary"
-            disabled={busy}
-            onClick={() => setNewModalOpen(true)}
-          >
-            <FolderPlus size={13} aria-hidden="true" />
-            New Project
-          </button>
+          {currentUser && projectData && (
+            <button
+              type="button"
+              className="ws-btn ws-dashboard-nav"
+              disabled={busy}
+              onClick={handleReturnToDashboard}
+            >
+              <Home size={14} aria-hidden="true" />
+              Dashboard
+            </button>
+          )}
 
-          <button
-            type="button"
-            className="ws-btn"
-            disabled={busy}
-            onClick={() => setSynthModalOpen(true)}
-          >
-            <Sparkles size={13} aria-hidden="true" />
-            Synthesize UI
-          </button>
-          <button
-            type="button"
-            className="ws-btn"
-            disabled={busy}
-            onClick={() => setSpatialLabOpen(true)}
-          >
-            <ScanLine size={13} aria-hidden="true" />
-            Spatial Lab
-          </button>
+          <div className="ws-primary-actions" role="group" aria-label="Create and explore">
+            <button
+              type="button"
+              className="ws-btn ws-btn-primary"
+              disabled={busy}
+              onClick={() => setNewModalOpen(true)}
+            >
+              <FolderPlus size={13} aria-hidden="true" />
+              New Project
+            </button>
+
+            <button
+              type="button"
+              className="ws-btn"
+              disabled={busy}
+              onClick={() => setSynthModalOpen(true)}
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              Synthesize UI
+            </button>
+            <button
+              type="button"
+              className="ws-btn"
+              disabled={busy}
+              onClick={() => setSpatialLabOpen(true)}
+            >
+              <ScanLine size={13} aria-hidden="true" />
+              Spatial Lab
+            </button>
+          </div>
 
           {projectData && (
-            <>
+            <div className="ws-project-management" role="group" aria-label="Project settings">
               <button
                 type="button"
                 className="ws-btn"
@@ -1021,16 +1131,20 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
                 <Trash2 size={13} aria-hidden="true" />
                 Delete
               </button>
-            </>
+            </div>
           )}
-        </div>
+        </div>}
         {currentUser && onLogout && (
           <details className="ws-account-menu">
             <summary
               role="button"
               aria-label={`Account menu for ${currentUser.email}`}
             >
-              {currentUser.email.slice(0, 1).toUpperCase()}
+              <span className="ws-account-avatar" aria-hidden="true">
+                {currentUser.email.slice(0, 1).toUpperCase()}
+              </span>
+              <span className="ws-account-summary-email" aria-hidden="true">{currentUser.email}</span>
+              <span className="ws-account-chevron" aria-hidden="true">⌄</span>
             </summary>
             <div className="ws-account-popover">
               <span className="ws-account-email">{currentUser.email}</span>
@@ -1069,7 +1183,7 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
           </div>
         )}
 
-        <nav className="ws-mobile-tabs" aria-label="Workspace panel navigation">
+        {projectData && <nav className="ws-mobile-tabs" aria-label="Workspace panel navigation">
           <button
             type="button"
             className={mobilePane === 'explorer' ? 'ws-btn ws-btn-primary' : 'ws-btn'}
@@ -1104,7 +1218,7 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
           >
             AI Studio
           </button>
-        </nav>
+        </nav>}
       </div>
 
       <main className="ws-workspace-grid">
@@ -1120,9 +1234,153 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
           </section>
         ) : (
           <section
-            className="ws-pane ws-welcome"
-            aria-label="Welcome to AetherUI 3D"
+            className={currentUser ? 'ws-pane ws-welcome ws-dashboard' : 'ws-pane ws-welcome'}
+            aria-label={currentUser ? 'Workspace dashboard' : 'Welcome to AetherUI 3D'}
           >
+            {currentUser ? (
+              <div className="ws-dashboard-content">
+                <div className="ws-dashboard-intro">
+                  <div>
+                    <span className="ws-dashboard-eyebrow">YOUR CREATIVE WORKSPACE</span>
+                    <h1>Welcome back.</h1>
+                    <p>Pick up where you left off, or start building something new.</p>
+                  </div>
+                </div>
+
+                <div className="ws-dashboard-feature-grid">
+                  <section className="ws-dashboard-hero">
+                    <span className="ws-dashboard-hero-kicker">
+                      <Sparkles size={14} aria-hidden="true" />
+                      DESIGN · BUILD · REFINE
+                    </span>
+                    <h2>Your next great interface starts here.</h2>
+                    <p>
+                      Create a project, shape a design from a screenshot, or explore
+                      spatial layouts — all in one focused workspace.
+                    </p>
+                    <div className="ws-dashboard-actions">
+                      <button
+                        type="button"
+                        className="ws-btn ws-btn-primary"
+                        onClick={() => setNewModalOpen(true)}
+                      >
+                        <FolderPlus size={15} aria-hidden="true" />
+                        New project
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="ws-btn"
+                        onClick={() => setSynthModalOpen(true)}
+                      >
+                        <Sparkles size={14} aria-hidden="true" />
+                        Synthesize from screenshot
+                      </button>
+                      <button
+                        type="button"
+                        className="ws-btn"
+                        onClick={() => setSpatialLabOpen(true)}
+                      >
+                        <ScanLine size={14} aria-hidden="true" />
+                        Spatial Lab
+                      </button>
+                    </div>
+                  </section>
+
+                  <aside className="ws-dashboard-overview" aria-label="Workspace overview">
+                    <div className="ws-dashboard-overview-heading">
+                      <span>Workspace overview</span>
+                      <span>YOUR DATA</span>
+                    </div>
+                    <div className="ws-dashboard-stat-grid">
+                      <div className="ws-dashboard-stat">
+                        <FolderOpen size={16} aria-hidden="true" />
+                        <strong>{projects.length}</strong>
+                        <span>{projects.length === 1 ? 'project' : 'projects'}</span>
+                      </div>
+                      <div className="ws-dashboard-stat">
+                        <FileCode2 size={16} aria-hidden="true" />
+                        <strong>{dashboardFileCount}</strong>
+                        <span>{dashboardFileCount === 1 ? 'file' : 'files'}</span>
+                      </div>
+                    </div>
+                    <p>Counts reflect the projects in your workspace.</p>
+                  </aside>
+                </div>
+
+                <section className="ws-dashboard-projects" aria-labelledby="ws-projects-heading">
+                  <div className="ws-dashboard-section-heading">
+                    <div>
+                      <span className="ws-dashboard-eyebrow">PICK UP WHERE YOU LEFT OFF</span>
+                      <h2 id="ws-projects-heading">Your projects</h2>
+                    </div>
+                    <span className="ws-dashboard-project-count">
+                      {projects.length} {projects.length === 1 ? 'workspace' : 'workspaces'}
+                    </span>
+                  </div>
+
+                  {dashboardProjects.length > 0 ? (
+                    <div className="ws-dashboard-project-grid">
+                      {dashboardProjects.map((project) => (
+                        <article className="ws-dashboard-project-card" key={project.project_id}>
+                          <div className="ws-dashboard-project-top">
+                            <span className="ws-dashboard-project-icon" aria-hidden="true">
+                              <FolderOpen size={17} />
+                            </span>
+                            <span className="ws-dashboard-project-source">
+                              {sourceModeLabel(project.source_mode)}
+                            </span>
+                          </div>
+                          <h3>{project.name}</h3>
+                          <p className="ws-dashboard-project-description">
+                            {project.description.trim() || 'No description added.'}
+                          </p>
+                          <div className="ws-dashboard-project-meta">
+                            <span>
+                              <FileCode2 size={13} aria-hidden="true" />
+                              {project.file_count} {project.file_count === 1 ? 'file' : 'files'}
+                            </span>
+                            <span>
+                              <Clock3 size={13} aria-hidden="true" />
+                              {formatDashboardDate(project.updated_at_utc)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="ws-dashboard-open"
+                            disabled={busy}
+                            onClick={() => void openProjectById(project.project_id)}
+                          >
+                            Open workspace
+                            <ArrowUpRight size={15} aria-hidden="true" />
+                          </button>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="ws-dashboard-empty">
+                      <span className="ws-dashboard-empty-icon" aria-hidden="true">
+                        <FolderPlus size={19} />
+                      </span>
+                      <div>
+                        <h3>Your projects will appear here</h3>
+                        <p>
+                          Start with a blank workspace or a ready-to-edit starter project.
+                          Your work stays private to your account.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="ws-btn"
+                        onClick={() => setNewModalOpen(true)}
+                      >
+                        Create your first project
+                      </button>
+                    </div>
+                  )}
+                </section>
+              </div>
+            ) : (
             <div className="ws-welcome-content">
               <div className="ws-welcome-eyebrow">
                 <span className="ws-brand-mark" aria-hidden="true">A3</span>
@@ -1199,6 +1457,7 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
                 </button>
               </div>
             </div>
+            )}
           </section>
         ) : (
           <>

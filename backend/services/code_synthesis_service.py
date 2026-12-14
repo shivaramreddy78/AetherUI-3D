@@ -243,11 +243,10 @@ async def synthesize_ui_from_upload(
             if not isinstance(active_provider, GeminiProvider):
                 raise ProviderConfigurationError("Unsupported AI provider configured for synthesis.")
             synth_provider = GeminiCodeSynthesisProvider(active_provider, settings)
-            raw_payload, synthesis_ms = await synth_provider.generate_synthesis_payload(
+            raw_payload, synthesis_ms, synth_model = await synth_provider.generate_synthesis_payload(
                 ir=design_ir,
                 options=options,
             )
-            synth_model = synth_provider.synthesis_model_name
             ai_called = True
             external_tx = True
             file_prov = "combined_analysis"

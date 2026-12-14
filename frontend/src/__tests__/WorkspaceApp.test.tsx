@@ -254,11 +254,41 @@ describe('AetherUI 3D Phase 4 Workspace App', () => {
       />
     );
 
-    await screen.findByLabelText('Source editor for index.html');
+    expect(await screen.findByRole('heading', { name: 'Welcome back.' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Account menu for developer@example.com' }));
-    expect(screen.getByText('developer@example.com')).toBeInTheDocument();
+    expect(screen.getAllByText('developer@example.com')).toHaveLength(2);
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(onLogout).toHaveBeenCalledOnce();
+  });
+
+  it('opens a project from the signed-in dashboard and confirms before discarding edits to return', async () => {
+    const user = userEvent.setup();
+    render(
+      <App
+        currentUser={{
+          id: 'user-id',
+          email: 'developer@example.com',
+          created_at_utc: '2025-01-01T00:00:00Z',
+        }}
+      />
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Welcome back.' })).toBeInTheDocument();
+    expect(screen.getByText('Alpha Studio')).toBeInTheDocument();
+    expect(mockedClient.openProject).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Open workspace' }));
+    const editor = await screen.findByLabelText('Source editor for index.html');
+    await user.clear(editor);
+    await user.type(editor, '<h1>Unsaved change</h1>');
+    await user.click(screen.getByRole('button', { name: 'Dashboard' }));
+
+    const confirmation = screen.getByRole('dialog');
+    expect(confirmation).toHaveTextContent('discard 1 unsaved file');
+    await user.click(within(confirmation).getByRole('button', { name: 'Discard & Continue' }));
+
+    expect(await screen.findByRole('heading', { name: 'Welcome back.' })).toBeInTheDocument();
+    expect(screen.getByText('Alpha Studio')).toBeInTheDocument();
   });
 
   it('loads workspace, renders hierarchical tree, opens editor, and enforces empty iframe sandbox=""', async () => {

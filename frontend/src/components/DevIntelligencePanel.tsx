@@ -100,7 +100,7 @@ function hintForErrorCode(code: string): { hint: string; retryable: boolean } {
       };
     case 'PROVIDER_INVALID_RESPONSE':
       return {
-        hint: 'Model output did not match strict schema bounds. Retry or switch to gemini-4-hydrogen.',
+        hint: 'Gemini rejected the request settings or returned invalid structured output. Verify the selected model supports this workflow, then retry.',
         retryable: true,
       };
     case 'AI_REQUEST_IN_FLIGHT':
@@ -283,7 +283,6 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
   const recordFailure = useCallback(
     (op: string, err: unknown, retry: () => void) => {
       const msg = fmtErr(err);
-      onErrorBanner(msg);
       const code = err instanceof WorkspaceApiError ? err.errorCode : 'AI_REQUEST_ERROR';
       const detail = err instanceof WorkspaceApiError ? err.message : msg;
       const { hint, retryable } = hintForErrorCode(code);
@@ -296,7 +295,7 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
         retry,
       });
     },
-    [onErrorBanner]
+    []
   );
 
   const handleRuntimeUpdate = async (patch: {
@@ -838,6 +837,7 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
         {panelError && (
           <div
             data-testid="dev-inline-error"
+            role="alert"
             style={{
               padding: '8px 10px',
               borderRadius: '6px',
@@ -1075,6 +1075,22 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
                 Analyze Project
               </button>
             </div>
+
+            {!analysis && !busyOp && (
+              <div className="ws-ai-empty-state">
+                <span className="ws-ai-empty-icon" aria-hidden="true">
+                  <Sparkles size={17} />
+                </span>
+                <div>
+                  <strong>Get to know this project</strong>
+                  <p>
+                    Analyze its structure, entry points, dependencies, and risks. Choose an optional focus
+                    above to guide the summary.
+                  </p>
+                </div>
+                <span className="ws-ai-empty-note">Static analysis · no project code is executed</span>
+              </div>
+            )}
 
             {analysis && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '12px' }}>

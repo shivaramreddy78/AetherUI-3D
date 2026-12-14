@@ -26,7 +26,7 @@ class SynthesisProvider(Protocol):
         *,
         ir: DesignSpecIR,
         options: SynthesisRequestOptions,
-    ) -> tuple[GeminiCodeSynthesisPayload, int]: ...
+    ) -> tuple[GeminiCodeSynthesisPayload, int, str]: ...
 
 
 class GeminiCodeSynthesisProvider:
@@ -45,7 +45,7 @@ class GeminiCodeSynthesisProvider:
         *,
         ir: DesignSpecIR,
         options: SynthesisRequestOptions,
-    ) -> tuple[GeminiCodeSynthesisPayload, int]:
+    ) -> tuple[GeminiCodeSynthesisPayload, int, str]:
         """Generate structured frontend code files strictly from bounded DesignSpecIR."""
         prompt_text = build_code_synthesis_prompt(ir=ir, options=options)
         payload, telemetry = await self._gemini.generate_structured_text_json(
@@ -56,4 +56,4 @@ class GeminiCodeSynthesisProvider:
             timeout_seconds=self._settings.ai_synthesis_timeout_seconds,
             max_output_tokens=self._settings.ai_synthesis_max_output_tokens,
         )
-        return payload, telemetry.latency_ms
+        return payload, telemetry.latency_ms, telemetry.model_used

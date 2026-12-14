@@ -1,7 +1,7 @@
 """Optional manual live Gemini verification script (NOT collected by pytest).
 
 Usage (requires explicitly configured environment credentials):
-    GEMINI_API_KEY="your-key" GEMINI_MODEL="gemini-4-hydrogen" \
+    GEMINI_API_KEY="your-key" GEMINI_MODEL="gemini-3.5-flash" \
         backend/.venv/bin/python backend/tests/manual_gemini_live_check.py
 
 Never prints or logs API keys or secret headers.
@@ -43,7 +43,7 @@ async def _main() -> int:
         environ={
             **os.environ,
             "DEMO_MOCK_MODE": "false",
-            "GEMINI_MODEL": os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen"),
+            "GEMINI_MODEL": os.environ.get("GEMINI_MODEL", "gemini-3.5-flash"),
         },
     )
     provider = GeminiProvider(settings)

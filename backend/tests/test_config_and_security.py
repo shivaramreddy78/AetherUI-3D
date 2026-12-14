@@ -43,7 +43,10 @@ class TestConfiguration:
         settings = load_settings(env_file=example_path, environ={})
 
         assert settings.demo_mock_mode is True
-        assert settings.gemini_model == "gemini-3.8-flash"
+        assert settings.gemini_model == "gemini-3.5-flash"
+        assert settings.gemini_fallback_model == "gemini-3.8-flash"
+        assert settings.ai_timeout_seconds == 60.0
+        assert settings.ai_synthesis_timeout_seconds == 60.0
         assert settings.has_api_key is False
         assert settings.gemini_api_key is None
         assert settings.environment == Environment.DEVELOPMENT
@@ -59,11 +62,16 @@ class TestConfiguration:
                 "DEMO_MOCK_MODE": "false",
                 "GEMINI_API_KEY": "AIzaSyTestSecretKey123456",
                 "CORS_ORIGINS": "https://app.example.com, https://admin.example.com",
+                "AI_TIMEOUT_SECONDS": "40",
+                "AI_SYNTHESIS_TIMEOUT_SECONDS": "75",
             },
         )
 
         assert settings.environment == Environment.STAGING
         assert settings.demo_mock_mode is False
+        assert settings.gemini_fallback_model is None
+        assert settings.ai_timeout_seconds == 40.0
+        assert settings.ai_synthesis_timeout_seconds == 75.0
         assert settings.has_api_key is True
         assert settings.cors_origins == ("https://app.example.com", "https://admin.example.com")
         assert "AIzaSyTestSecretKey123456" not in repr(settings)

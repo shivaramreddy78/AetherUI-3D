@@ -28,6 +28,8 @@ from backend.ai import (
     list_supported_models,
     normalize_model_id,
 )
+from backend.ai.model_registry import default_fallback_model
+from backend.ai.provider import ProviderUsageTelemetry
 from backend.api.deps import get_ai_provider
 from backend.core.config import Settings
 from backend.dev_intelligence.ai_dev_provider import execute_development_plan_ai
@@ -119,7 +121,18 @@ def test_google_genai_t_schema_supports_all_phase5_and_phase6_payloads() -> None
 
 def test_model_registry_catalog_deprecation_and_validation() -> None:
     models = {m.model_id for m in list_supported_models()}
-    assert {"gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.5-flash-lite"} <= models
+    assert {
+        "gemini-3.5-flash",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+    } <= models
+    assert inspect_model_compatibility("gemini-3.5-flash").supports_thinking_level is False
+    assert inspect_model_compatibility("gemini-3.8-flash").supports_thinking_level is False
+    assert default_fallback_model("gemini-3.5-flash") == "gemini-3.8-flash"
+    assert default_fallback_model("gemini-3.8-flash") == "gemini-3.5-flash"
 
     compat_rec = inspect_model_compatibility("models/GEMINI-4-HYDROGEN")
     assert compat_rec.model_id == "gemini-4-hydrogen"
@@ -142,7 +155,7 @@ def test_gemini_retries_rate_limits_timeouts_and_extracts_telemetry() -> None:
             demo_mock_mode=False,
             gemini_api_key="AIzaSyPhase6SecretRetryKey999",
             gemini_model="gemini-4-hydrogen",
-            ai_synthesis_timeout_seconds=10.0,
+            ai_synthesis_timeout_seconds=30.0,
         )
         sleep_calls: list[float] = []
         attempts = 0
@@ -313,7 +326,8 @@ def test_gemini_retry_diagnostics_log_only_safe_exception_metadata(caplog: pytes
             demo_mock_mode=False,
             gemini_api_key=api_key,
             gemini_model="gemini-4-hydrogen",
-            ai_synthesis_timeout_seconds=10.0,
+            gemini_fallback_model="gemini-4-hydrogen",
+            ai_synthesis_timeout_seconds=30.0,
         )
 
         def _server_error(**kwargs: object) -> object:
@@ -574,6 +588,7 @@ def test_real_sdk_async_transport_has_single_retry_owner_and_no_multiplication(
             demo_mock_mode=False,
             gemini_api_key="AIzaSyRetryBoundsCheckKey123",
             gemini_model="gemini-4-hydrogen",
+            gemini_fallback_model="gemini-4-hydrogen",
             ai_max_retries=2,
             ai_synthesis_timeout_seconds=15.0,
         )
@@ -646,6 +661,222 @@ def test_real_sdk_async_transport_has_single_retry_owner_and_no_multiplication(
     asyncio.run(_run())
 
 
+def test_gemini_falls_back_once_only_for_temporary_service_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _run() -> None:
+        expected = GeminiProjectAnalysisPayload(architecture_summary="Analyzed by fallback.")
+        provider = GeminiProvider(
+            Settings(
+                demo_mock_mode=False,
+                gemini_api_key="AIzaSyFallbackTestKey123456",
+                gemini_model="gemini-3.5-flash",
+                gemini_fallback_model="gemini-3.8-flash",
+            ),
+            retry_policy=RetryPolicy(max_retries=0),
+        )
+        calls: list[str] = []
+
+        async def _primary_unavailable(**kwargs: object):
+            model_id = str(kwargs["model_id"])
+            calls.append(model_id)
+            config = kwargs["config"]
+            assert getattr(config, "thinking_config", None) is None
+            schema = getattr(config, "response_json_schema", {})
+            assert "additionalProperties" not in str(schema)
+            if model_id == "gemini-3.5-flash":
+                raise ProviderUnavailableError("primary unavailable")
+            return expected, ProviderUsageTelemetry(model_used=model_id)
+
+        monkeypatch.setattr(provider, "_execute_with_bounded_retries", _primary_unavailable)
+        payload, usage = await provider.generate_structured_text_json(
+            prompt_text="Analyze the workspace.",
+            system_instruction="Return JSON.",
+            response_schema=GeminiProjectAnalysisPayload,
+            max_retries=0,
+        )
+
+        assert payload.architecture_summary == "Analyzed by fallback."
+        assert usage.model_used == "gemini-3.8-flash"
+        assert calls == ["gemini-3.5-flash", "gemini-3.8-flash"]
+
+        nonrecoverable_errors = [
+            ProviderRateLimitError("quota exceeded"),
+            ProviderConfigurationError("authentication failed"),
+            ProviderResponseError("invalid request"),
+        ]
+        for error in nonrecoverable_errors:
+            restricted_provider = GeminiProvider(
+                Settings(
+                    demo_mock_mode=False,
+                    gemini_api_key="AIzaSyFallbackRestrictedTestKey",
+                    gemini_model="gemini-3.5-flash",
+                    gemini_fallback_model="gemini-3.8-flash",
+                ),
+                retry_policy=RetryPolicy(max_retries=0),
+            )
+            attempts = 0
+
+            async def _nonrecoverable(**kwargs: object):
+                nonlocal attempts
+                del kwargs
+                attempts += 1
+                raise error
+
+            monkeypatch.setattr(
+                restricted_provider,
+                "_execute_with_bounded_retries",
+                _nonrecoverable,
+            )
+            with pytest.raises(type(error)):
+                await restricted_provider.generate_structured_text_json(
+                    prompt_text="Analyze the workspace.",
+                    system_instruction="Return JSON.",
+                    response_schema=GeminiProjectAnalysisPayload,
+                    max_retries=0,
+                )
+            assert attempts == 1
+
+    asyncio.run(_run())
+
+
+def test_gemini_fallback_uses_shared_deadline_and_reserved_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _run() -> None:
+        settings = Settings(
+            demo_mock_mode=False,
+            gemini_api_key="AIzaSyFallbackBudgetCheckKey123",
+            gemini_model="gemini-3.5-flash",
+            gemini_fallback_model="gemini-3.8-flash",
+            ai_synthesis_timeout_seconds=60.0,
+        )
+        provider = GeminiProvider(settings, retry_policy=RetryPolicy(max_retries=2))
+        expected = GeminiProjectAnalysisPayload(architecture_summary="Generated by fallback.")
+        clock = [1000.0]
+        monkeypatch.setattr("backend.ai.gemini_provider.time.monotonic", lambda: clock[0])
+        budgets: list[tuple[str, float]] = []
+
+        async def _consume_primary_budget(**kwargs: object):
+            model_id = str(kwargs["model_id"])
+            timeout_seconds = float(kwargs["timeout_seconds"])
+            budgets.append((model_id, timeout_seconds))
+            if model_id == "gemini-3.5-flash":
+                clock[0] += timeout_seconds
+                raise ProviderUnavailableError("primary unavailable")
+            return expected, ProviderUsageTelemetry(model_used=model_id)
+
+        monkeypatch.setattr(provider, "_execute_with_bounded_retries", _consume_primary_budget)
+        payload, usage = await provider.generate_structured_text_json(
+            prompt_text="Analyze the workspace.",
+            system_instruction="Return JSON.",
+            response_schema=GeminiProjectAnalysisPayload,
+        )
+
+        assert payload.architecture_summary == "Generated by fallback."
+        assert [model for model, _ in budgets] == ["gemini-3.5-flash", "gemini-3.8-flash"]
+        assert budgets[0][1] == pytest.approx(24.0)
+        assert budgets[1][1] == pytest.approx(36.0)
+        assert sum(timeout for _, timeout in budgets) == pytest.approx(60.0)
+        assert usage.model_used == "gemini-3.8-flash"
+
+    asyncio.run(_run())
+
+
+def test_gemini_request_budget_is_applied_to_sdk_http_options() -> None:
+    async def _run() -> None:
+        settings = Settings(
+            demo_mock_mode=False,
+            gemini_api_key="AIzaSySdkTimeoutCheckKey123",
+        )
+        response = GeminiProjectAnalysisPayload(architecture_summary="Generated.")
+        captured: dict[str, object] = {}
+
+        class _FakeAsyncModels:
+            async def generate_content(self, **kwargs: object) -> object:
+                del kwargs
+                return SimpleNamespace(text=response.model_dump_json())
+
+        class _FakeClient:
+            def __init__(self, **kwargs: object) -> None:
+                captured.update(kwargs)
+                self.aio = SimpleNamespace(
+                    models=_FakeAsyncModels(),
+                    aclose=_noop_async,
+                )
+
+            def close(self) -> None:
+                return None
+
+        provider = GeminiProvider(settings, client_factory=_FakeClient)
+        payload, _ = await provider._invoke_structured_once(
+            model_id="gemini-3.5-flash",
+            contents=["Analyze."],
+            config=SimpleNamespace(),  # type: ignore[arg-type]
+            response_schema=GeminiProjectAnalysisPayload,
+            timeout_seconds=27.5,
+        )
+
+        assert payload.architecture_summary == "Generated."
+        http_options = captured["http_options"]
+        assert http_options.timeout == 27_500  # type: ignore[attr-defined]
+        assert http_options.retry_options.attempts == 1  # type: ignore[attr-defined]
+
+    asyncio.run(_run())
+
+
+def test_gemini_does_not_retry_without_minimum_provider_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _run() -> None:
+        provider = GeminiProvider(
+            Settings(
+                demo_mock_mode=False,
+                gemini_api_key="AIzaSyRetryDeadlineCheckKey123",
+                ai_synthesis_timeout_seconds=30.0,
+            ),
+            retry_policy=RetryPolicy(max_retries=2, initial_delay_seconds=0.0, jitter=0.0),
+        )
+        calls = 0
+
+        async def _fail_with_deadline(**kwargs: object) -> None:
+            nonlocal calls
+            del kwargs
+            calls += 1
+            await asyncio.sleep(0.6)
+            cause = genai_errors.ServerError(
+                504,
+                {"error": {"status": "DEADLINE_EXCEEDED"}},
+                None,
+            )
+            raise provider.normalize_error(cause) from cause
+
+        monkeypatch.setattr(provider, "_invoke_structured_once", _fail_with_deadline)
+        with pytest.raises(ProviderUnavailableError):
+            await provider._execute_with_bounded_retries(
+                model_id=provider.model_name,
+                contents=[],
+                config=SimpleNamespace(),  # type: ignore[arg-type]
+                response_schema=GeminiProjectAnalysisPayload,
+                timeout_seconds=10.5,
+                max_retries=2,
+            )
+        assert calls == 1
+
+        with pytest.raises(ProviderTimeoutError, match="at least 10 seconds"):
+            await provider._execute_with_bounded_retries(
+                model_id=provider.model_name,
+                contents=[],
+                config=SimpleNamespace(),  # type: ignore[arg-type]
+                response_schema=GeminiProjectAnalysisPayload,
+                timeout_seconds=9.0,
+                max_retries=2,
+            )
+        assert calls == 1
+
+    asyncio.run(_run())
+
+
 def test_thinking_level_precedence_across_workflows_and_synthesis(tmp_path: Path) -> None:
     """Explicit precedence: request override > runtime/env override > classifier default."""
     from backend.ai.code_synthesis_provider import GeminiCodeSynthesisProvider
@@ -686,7 +917,11 @@ def test_thinking_level_precedence_across_workflows_and_synthesis(tmp_path: Path
                 )
             return SimpleNamespace(text=GeminiProjectAnalysisPayload(architecture_summary="Analysis").model_dump_json())
 
-        base = Settings(demo_mock_mode=False, gemini_api_key="AIzaSyThinkingPrecedence123")
+        base = Settings(
+            demo_mock_mode=False,
+            gemini_api_key="AIzaSyThinkingPrecedence123",
+            gemini_model="gemini-4-hydrogen",
+        )
         runtime = AIRuntimeManager(base)
 
         # 1. No runtime override and default 'low' -> classifier default applies ('medium' for analyze, 'low' for diagnose).

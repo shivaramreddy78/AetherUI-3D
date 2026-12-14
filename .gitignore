@@ -47,6 +47,9 @@ test-results/
 .LSOverride
 ._*
 
+# Local editor settings
+.vscode/
+
 # Temporary & log files
 *.tmp
 *.temp
