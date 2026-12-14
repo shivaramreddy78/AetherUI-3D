@@ -377,9 +377,14 @@ class WorkspaceManager:
             previewable=previewable,
         )
 
-    def list_projects(self, *, owner_id: str | None = None) -> WorkspaceListResponse:
+    def _iter_valid_project_manifests(
+        self,
+        *,
+        owner_id: str | None = None,
+    ) -> list[tuple[str, dict[str, object]]]:
+        """Return valid project manifests owned by the requested account in this workspace root."""
         self._ensure_root_dirs()
-        projects: list[WorkspaceProjectMetadata] = []
+        valid: list[tuple[str, dict[str, object]]] = []
         for mpath in sorted(self._meta_dir.glob("proj_*.json")):
             if mpath.name.endswith(".snapshot.json"):
                 continue
@@ -388,30 +393,39 @@ class WorkspaceManager:
                 validate_project_id(pid)
             except WorkspaceSecurityError:
                 continue
-            with self._lock_for(pid):
-                if not mpath.is_file():
+            if not mpath.is_file() or not self._projects_dir.joinpath(pid).is_dir():
+                continue
+            try:
+                raw = self._load_raw_manifest(pid)
+                if owner_id is not None and raw.get("owner_id") != owner_id:
                     continue
-                try:
-                    raw = self._load_raw_manifest(pid)
-                    if owner_id is not None and raw.get("owner_id") != owner_id:
-                        continue
-                    file_count, total_bytes, html_paths = self._scan_summary_counts(
-                        self._files_root(pid)
-                    )
-                    projects.append(
-                        self._to_project_meta_from_counts(
-                            raw,
-                            file_count=file_count,
-                            total_bytes=total_bytes,
-                            previewable=bool(html_paths),
-                        )
-                    )
-                except (WorkspaceNotFoundError, WorkspaceValidationError, ValueError) as exc:
-                    _logger.warning("Skipping corrupted or unavailable project %s: %s", pid, exc)
-                    continue
+                valid.append((pid, raw))
+            except (WorkspaceNotFoundError, WorkspaceValidationError, ValueError) as exc:
+                _logger.warning("Skipping corrupted or unavailable project %s: %s", pid, exc)
+        return valid
+
+    def list_projects(self, *, owner_id: str | None = None) -> WorkspaceListResponse:
+        self._ensure_root_dirs()
+        projects: list[WorkspaceProjectMetadata] = []
+        for pid, raw in self._iter_valid_project_manifests(owner_id=owner_id):
+            file_count, total_bytes, html_paths = self._scan_summary_counts(
+                self._files_root(pid)
+            )
+            projects.append(
+                self._to_project_meta_from_counts(
+                    raw,
+                    file_count=file_count,
+                    total_bytes=total_bytes,
+                    previewable=bool(html_paths),
+                )
+            )
 
         projects.sort(key=lambda p: p.updated_at_utc, reverse=True)
-        return WorkspaceListResponse(projects=projects, total_count=len(projects))
+        return WorkspaceListResponse(
+            projects=projects,
+            total_count=len(projects),
+            max_projects=self._config.max_projects,
+        )
 
     def find_by_source_digest(
         self,
@@ -461,10 +475,8 @@ class WorkspaceManager:
     ) -> WorkspaceProjectResponse:
         with self._global_lock:
             self._ensure_root_dirs()
-            existing = [
-                p for p in self._meta_dir.glob("proj_*.json") if not p.name.endswith(".snapshot.json")
-            ]
-            if len(existing) >= self._config.max_projects:
+            owner_project_count = len(self._iter_valid_project_manifests(owner_id=owner_id))
+            if owner_project_count >= self._config.max_projects:
                 raise WorkspaceLimitError(
                     f"Maximum project limit of {self._config.max_projects} reached."
                 )

@@ -35,82 +35,24 @@ class GeminiModelSpec(BaseModel):
 
 _SUPPORTED_MODELS: tuple[GeminiModelSpec, ...] = (
     GeminiModelSpec(
-        model_id="gemini-3.5-flash",
-        display_name="Gemini 3.5 Flash",
-        tier="balanced",
-        catalog_status="recommended",
-        supports_thinking_level=False,
-        recommended_for=["code_generation", "project_analysis", "low_latency"],
-        notes="Flash model for project analysis and code tasks using provider-default reasoning.",
-    ),
-    GeminiModelSpec(
-        model_id="gemini-4-hydrogen",
-        display_name="Gemini 4 Hydrogen",
-        tier="balanced",
-        catalog_status="recommended",
-        recommended_for=["code_generation", "ui_planning", "visual_analysis", "diagnostics"],
-        notes=(
-            "Current official balanced Gemini 4 model for rapid coding, structured outputs, "
-            "and multimodal reasoning (1M context / 64K output)."
-        ),
-    ),
-    GeminiModelSpec(
-        model_id="gemini-4-neon",
-        display_name="Gemini 4 Neon",
-        tier="advanced",
-        catalog_status="supported",
-        recommended_for=["multi_file_planning", "architecture_review"],
-        notes="Frontier Gemini 4 intelligence tailored for multi-step engineering workflows.",
-    ),
-    GeminiModelSpec(
-        model_id="gemini-4-carbon",
-        display_name="Gemini 4 Carbon",
-        tier="flagship",
-        catalog_status="supported",
-        recommended_for=["complex_refactoring", "security_audits", "deep_debugging"],
-        notes="Flagship Gemini 4 reasoning model for complex software engineering and debugging.",
-    ),
-    GeminiModelSpec(
-        model_id="gemini-3.8-flash",
-        display_name="Gemini 3.8 Flash",
-        tier="balanced",
-        catalog_status="supported",
-        supports_thinking_level=False,
-        recommended_for=["agentic_workflows", "visual_intelligence"],
-        notes=(
-            "Flash model for agentic workflows and visual intelligence using provider-default reasoning."
-        ),
-    ),
-    GeminiModelSpec(
         model_id="gemini-3.5-flash-lite",
         display_name="Gemini 3.5 Flash-Lite",
         tier="fast",
-        catalog_status="supported",
-        recommended_for=["task_classification", "error_diagnosis", "low_latency"],
-        notes="Ultra-fast lightweight Gemini model suited for rapid classification and triage.",
+        catalog_status="recommended",
+        supports_thinking_level=False,
+        recommended_for=["code_generation", "project_analysis", "low_latency", "visual_analysis", "fallback"],
+        notes="Live-verified Flash-Lite model for structured analysis and code synthesis requests.",
     ),
 )
 
 _DEPRECATED_MODELS: dict[str, tuple[str, str]] = {
     "gemini-2.5-flash": (
-        "gemini-4-hydrogen",
-        "Legacy Gemini 2.5 Flash is deprecated per ai.google.dev; migrate to 'gemini-4-hydrogen'.",
-    ),
-    "gemini-2.5-pro": (
-        "gemini-4-carbon",
-        "Legacy Gemini 2.5 Pro is deprecated per ai.google.dev; migrate to 'gemini-4-carbon' or 'gemini-4-hydrogen'.",
-    ),
-    "gemini-2.0-flash": (
         "gemini-3.5-flash-lite",
-        "Legacy Gemini 2.0 Flash is retired; migrate to 'gemini-3.5-flash-lite' or 'gemini-4-hydrogen'.",
+        "Gemini 2.5 Flash is unavailable to new API accounts; use 'gemini-3.5-flash-lite'.",
     ),
-    "gemini-1.5-flash": (
-        "gemini-4-hydrogen",
-        "Legacy Gemini 1.5 Flash is retired; migrate to 'gemini-4-hydrogen'.",
-    ),
-    "gemini-1.5-pro": (
-        "gemini-4-carbon",
-        "Legacy Gemini 1.5 Pro is retired; migrate to 'gemini-4-carbon'.",
+    "gemini-2.5-flash-lite": (
+        "gemini-3.5-flash-lite",
+        "Gemini 2.5 Flash-Lite is unavailable to new API accounts; use 'gemini-3.5-flash-lite'.",
     ),
 }
 
@@ -148,11 +90,11 @@ def normalize_model_id(raw_model: str) -> str:
 
 
 def default_fallback_model(primary_model: str) -> str:
-    """Choose the other verified Flash candidate as a single fallback."""
+    """Use the live-verified Lite model as the fallback; matching models avoid a second request."""
     normalized = normalize_model_id(primary_model)
-    if normalized == "gemini-3.5-flash":
-        return "gemini-3.8-flash"
-    return "gemini-3.5-flash"
+    if normalized == "gemini-3.5-flash-lite":
+        return "gemini-3.5-flash-lite"
+    return "gemini-3.5-flash-lite"
 
 
 def list_supported_models() -> list[GeminiModelSpec]:

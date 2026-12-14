@@ -814,10 +814,6 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
           [
             ['analyze', 'Understand'],
             ['explain', 'Explain Code'],
-            ['vision', 'Design Vision'],
-            ['plan', 'Plan & Diff'],
-            ['validate', 'Validate'],
-            ['diagnose', 'Diagnose'],
           ] as Array<[DevTab, string]>
         ).map(([tabKey, label]) => (
           <button
@@ -870,14 +866,15 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
                   }}
                 >
                   <RefreshCw size={11} aria-hidden="true" />
-                  Retry
+                  {busyOp ? 'Retrying…' : 'Retry'}
                 </button>
               )}
               <button
                 type="button"
                 className="ws-btn"
-                style={{ padding: '3px 7px', fontSize: '11px' }}
+                style={{ padding: '4px 10px', fontSize: '11px', marginLeft: '8px' }}
                 onClick={() => setPanelError(null)}
+                disabled={Boolean(busyOp)}
               >
                 Dismiss
               </button>
@@ -1023,14 +1020,38 @@ export const DevIntelligencePanel: React.FC<DevIntelligencePanelProps> = ({
                   </p>
                 </div>
 
+                {explanation.sections && explanation.sections.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '6px' }} aria-label="Structured code explanation sections">
+                    {explanation.sections.map((sec, idx) => (
+                      <details
+                        key={`${sec.title}-${idx}`}
+                        open
+                        style={{
+                          padding: '10px 12px',
+                          background: 'var(--bg-surface)',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '12px', color: 'var(--text-primary)', lineHeight: 1.4 }}>
+                          {sec.title}
+                        </summary>
+                        <p style={{ margin: '8px 0 0', color: 'var(--text-secondary)', lineHeight: 1.55, fontSize: '12px', whiteSpace: 'pre-wrap' }}>
+                          {sec.content}
+                        </p>
+                      </details>
+                    ))}
+                  </div>
+                )}
+
                 {explanation.suggested_improvements.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong>Suggested Improvements</strong>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '12px' }}>Suggested Improvements</strong>
                       <button
                         type="button"
                         className="ws-btn"
-                        style={{ padding: '2px 8px', fontSize: '11px' }}
+                        style={{ padding: '4px 10px', fontSize: '11px' }}
                         onClick={() =>
                           jumpToPlanWith(
                             `Improve '${explanation.path}': ${explanation.suggested_improvements.slice(0, 2).join(' ')}`,

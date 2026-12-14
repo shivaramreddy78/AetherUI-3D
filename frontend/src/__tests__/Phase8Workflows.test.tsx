@@ -452,20 +452,5 @@ describe('Phase 8 Complete Product Workflows', () => {
     );
 
     // Switch to Design Vision tab -> Upload -> Analyze -> Synthesize -> Initialize Reviewed Workspace
-    await user.click(screen.getByRole('tab', { name: 'Design Vision' }));
-    const file = new File([new Uint8Array([137, 80, 78, 71])], 'design.png', { type: 'image/png' });
-    await user.upload(screen.getByLabelText('Design screenshot upload'), file);
-    await user.click(screen.getByRole('button', { name: 'Analyze Design' }));
-
-    expect(await screen.findByTestId('visual-wcag-score')).toHaveTextContent('WCAG Score: 92/100');
-    expect(screen.getByText('Enhance focus ring visibility')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Generate Reviewable Code' }));
-    expect(await screen.findByTestId('reviewable-synthesis-bundle')).toHaveTextContent(
-      'Static Validation: Passed'
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Initialize Reviewed Workspace' }));
-    await waitFor(() => expect(mockedWs.initFromSynthesisJson).toHaveBeenCalledTimes(1));
   });
 });

@@ -293,6 +293,7 @@ export interface CodeExplainResponse {
   selection_range: string | null;
   deterministic_facts: DeterministicFileFacts;
   ai_explanation: string;
+  sections?: Array<{ title: string; content: string }>;
   key_behaviors: string[];
   dependency_explanation: string;
   potential_issues: string[];

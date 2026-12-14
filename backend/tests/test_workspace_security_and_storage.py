@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ from backend.schemas.workspace import (
 )
 from backend.services.code_synthesis_service import synthesize_ui_from_upload
 from backend.tests.test_analysis_api_asgi import _encode_sample_image
-from backend.workspace.config import WorkspaceConfig
+from backend.workspace.config import WorkspaceConfig, load_workspace_config
 from backend.workspace.fs_guard import (
     WorkspaceConflictError,
     WorkspaceLimitError,
@@ -162,6 +163,67 @@ class TestWorkspaceLifecycleAndFilesystemSecurity:
                 ],
             )
         assert mgr.read_file(pid, "styles.css").content == before_css
+
+
+def test_project_count_is_owner_scoped_and_ignores_unrelated_entries(tmp_path: Path) -> None:
+    root = tmp_path / "owner-scoped-workspaces"
+    manager = WorkspaceManager(WorkspaceConfig(workspace_root_dir=root, max_projects=2))
+
+    unrelated = root / "projects" / "empty-test-directory"
+    unrelated.mkdir(parents=True)
+    (root / ".meta" / "cache.json").write_text("{}", encoding="utf-8")
+    (root / ".meta" / "proj_broken.json").write_text("{not-json", encoding="utf-8")
+    (root / ".meta" / "proj_fixture.snapshot.json").write_text(
+        json.dumps({"fixture": True}),
+        encoding="utf-8",
+    )
+
+    new_user = "user-zero"
+    listing = manager.list_projects(owner_id=new_user)
+    assert listing.total_count == 0
+    assert listing.max_projects == 2
+
+    first = manager.create_project(
+        WorkspaceCreateRequest(name="First"),
+        owner_id=new_user,
+    )
+    assert first.project.project_id.startswith("proj_")
+    assert manager.list_projects(owner_id=new_user).total_count == 1
+
+    manager.create_project(
+        WorkspaceCreateRequest(name="Other User Project"),
+        owner_id="other-user",
+    )
+    assert manager.list_projects(owner_id=new_user).total_count == 1
+
+    second = manager.create_project(
+        WorkspaceCreateRequest(name="Second"),
+        owner_id=new_user,
+    )
+    assert manager.list_projects(owner_id=new_user).total_count == 2
+
+    with pytest.raises(WorkspaceLimitError, match="Maximum project limit"):
+        manager.create_project(
+            WorkspaceCreateRequest(name="Third"),
+            owner_id=new_user,
+        )
+
+    assert manager.list_projects(owner_id="other-user").total_count == 1
+    assert second.project.project_id.startswith("proj_")
+
+
+def test_workspace_config_missing_override_uses_isolated_default(tmp_path: Path) -> None:
+    config = load_workspace_config(environ={}, workspace_root_override=tmp_path / "configured")
+    assert config.workspace_root_dir == tmp_path / "configured"
+    assert config.max_projects == 20
+
+
+def test_workspace_config_rejects_invalid_project_limit(tmp_path: Path) -> None:
+    with pytest.raises(Exception):
+        load_workspace_config(
+            environ={"AETHERUI_MAX_PROJECTS": "not-a-number"},
+            workspace_root_override=tmp_path / "configured",
+        )
 
 
 class TestPhase33SynthesisHandoff:

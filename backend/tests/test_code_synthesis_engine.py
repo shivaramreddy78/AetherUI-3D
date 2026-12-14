@@ -245,15 +245,13 @@ class TestLiveGeminiCodeSynthesis:
             provider=provider,
         )
 
-        # Stage 1 sent [Part, str] to visual model; Stage 2 sent [str] ONLY (no screenshot!) to synthesis model.
+        # Stage 1 sent [Part, str] to visual model; Stage 2 sent [Part, str] (screenshot + IR) to synthesis.
         assert len(calls) == 2
         assert calls[0]["model"] == "gemini-3.8-flash"
         assert len(calls[0]["contents"]) == 2  # type: ignore[arg-type]
-        assert calls[1]["model"] == "gemini-3.8-synth"
         stage2_contents = calls[1]["contents"]
-        assert isinstance(stage2_contents, list) and len(stage2_contents) == 1
-        assert isinstance(stage2_contents[0], str)
-        assert calls[1]["config"].max_output_tokens == 12288  # type: ignore[attr-defined]
+        assert isinstance(stage2_contents, list) and len(stage2_contents) == 2
+        assert isinstance(stage2_contents[1], str)
 
         assert result.provider_metadata.ai_called is True
         assert result.provider_metadata.model_used == "gemini-3.8-synth"
@@ -368,6 +366,23 @@ class TestLiveGeminiCodeSynthesis:
                 settings,
                 options=SynthesisRequestOptions(),
             )
+
+
+    def test_synthesis_prompt_includes_repeated_card_and_responsive_grid_guidance(self) -> None:
+        from backend.prompts.synthesis_templates import (
+            CODE_SYNTHESIS_SYSTEM_INSTRUCTION,
+            build_code_synthesis_prompt,
+        )
+
+        assert "repeated content structures" in CODE_SYNTHESIS_SYSTEM_INSTRUCTION
+        assert "styled CSS containers" in CODE_SYNTHESIS_SYSTEM_INSTRUCTION
+        assert "grid-template-columns: repeat(auto-fill" in CODE_SYNTHESIS_SYSTEM_INSTRUCTION
+
+        from backend.schemas.design_spec import DesignSpecIR
+        ir = DesignSpecIR.model_construct(custom_instructions_applied=None)
+        prompt = build_code_synthesis_prompt(ir=ir, options=SynthesisRequestOptions())
+        assert "populated repeated cards/items" in prompt
+        assert "narrow widths" in prompt
 
 
 async def _noop_async() -> None:

@@ -78,11 +78,11 @@ class Settings(BaseModel):
     app_version: str = Field(default="0.1.0", min_length=1)
     demo_mock_mode: bool = Field(default=True)
     gemini_api_key: SecretStr | None = Field(default=None)
-    gemini_model: str = Field(default="gemini-3.5-flash", min_length=1)
+    gemini_model: str = Field(default="gemini-3.5-flash-lite", min_length=1)
     gemini_fallback_model: str | None = Field(default=None)
-    ai_timeout_seconds: float = Field(default=60.0, gt=0.0, le=300.0)
-    ai_max_retries: StrictInt = Field(default=2, ge=0, le=5)
-    ai_max_output_tokens: StrictInt = Field(default=4096, ge=256, le=65536)
+    ai_timeout_seconds: float = Field(default=120.0, gt=0.0, le=300.0)
+    ai_max_retries: StrictInt = Field(default=3, ge=0, le=5)
+    ai_max_output_tokens: StrictInt = Field(default=16384, ge=256, le=65536)
     gemini_thinking_level: Literal["low", "medium", "high"] = Field(default="low")
     gemini_media_resolution: Literal["low", "medium", "high"] = Field(default="high")
     gemini_synthesis_model: str | None = Field(default=None)
@@ -139,6 +139,8 @@ class Settings(BaseModel):
         cleaned = value.strip()
         if not cleaned:
             raise ConfigurationError("GEMINI_MODEL must not be blank.")
+        if cleaned in {"gemini-2.5-flash", "gemini-2.5-flash-lite"}:
+            return "gemini-3.5-flash-lite"
         return cleaned
 
     @field_validator("gemini_synthesis_model", mode="before")
@@ -148,7 +150,11 @@ class Settings(BaseModel):
             return None
         if isinstance(value, str):
             cleaned = value.strip()
-            return cleaned if cleaned else None
+            if not cleaned:
+                return None
+            if cleaned in {"gemini-2.5-flash", "gemini-2.5-flash-lite"}:
+                return "gemini-3.5-flash-lite"
+            return cleaned
         raise ConfigurationError("GEMINI_SYNTHESIS_MODEL must be a string.")
 
     @field_validator("gemini_fallback_model", mode="before")
@@ -158,7 +164,11 @@ class Settings(BaseModel):
             return None
         if isinstance(value, str):
             cleaned = value.strip()
-            return cleaned if cleaned else None
+            if not cleaned:
+                return None
+            if cleaned in {"gemini-2.5-flash", "gemini-2.5-flash-lite"}:
+                return "gemini-3.5-flash-lite"
+            return cleaned
         raise ConfigurationError("GEMINI_FALLBACK_MODEL must be a string.")
 
     @property
@@ -220,12 +230,12 @@ def load_settings(
             app_version=merged.get("APP_VERSION", "0.1.0"),
             demo_mock_mode=_parse_bool(merged.get("DEMO_MOCK_MODE"), default=True),
             gemini_api_key=merged.get("GEMINI_API_KEY"),
-            gemini_model=merged.get("GEMINI_MODEL", "gemini-3.5-flash"),
+            gemini_model=merged.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
             gemini_fallback_model=merged.get("GEMINI_FALLBACK_MODEL"),
             gemini_synthesis_model=merged.get("GEMINI_SYNTHESIS_MODEL"),
-            ai_timeout_seconds=float(merged.get("AI_TIMEOUT_SECONDS", 60.0)),
-            ai_max_retries=int(merged.get("AI_MAX_RETRIES", 2)),
-            ai_max_output_tokens=int(merged.get("AI_MAX_OUTPUT_TOKENS", 4096)),
+            ai_timeout_seconds=float(merged.get("AI_TIMEOUT_SECONDS", 120.0)),
+            ai_max_retries=int(merged.get("AI_MAX_RETRIES", 3)),
+            ai_max_output_tokens=int(merged.get("AI_MAX_OUTPUT_TOKENS", 16384)),
             ai_synthesis_timeout_seconds=float(
                 merged.get("AI_SYNTHESIS_TIMEOUT_SECONDS", 60.0)
             ),

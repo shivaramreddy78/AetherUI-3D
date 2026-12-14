@@ -468,12 +468,22 @@ class DeterministicFileFacts(BaseModel):
     analysis_confidence: DevAnalysisConfidence = "parsed"
 
 
+class ExplanationSection(BaseModel):
+    """One structured section of a code explanation."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(..., min_length=1, max_length=120)
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
 class GeminiCodeExplanationPayload(BaseModel):
     """Strict structured JSON schema emitted by Gemini for code & dependency explanations."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    summary: str = Field(..., min_length=1, max_length=2000)
+    summary: str = Field(..., min_length=1, max_length=4000)
+    sections: list[ExplanationSection] = Field(default_factory=list, max_length=12)
     key_behaviors: list[str] = Field(default_factory=list, max_length=8)
     dependency_explanation: str = Field(..., min_length=1, max_length=1200)
     potential_issues: list[str] = Field(default_factory=list, max_length=8)
@@ -490,6 +500,7 @@ class CodeExplainResponse(BaseModel):
     selection_range: str | None = None
     deterministic_facts: DeterministicFileFacts
     ai_explanation: str
+    sections: list[ExplanationSection] = Field(default_factory=list)
     key_behaviors: list[str] = Field(default_factory=list)
     dependency_explanation: str
     potential_issues: list[str] = Field(default_factory=list)

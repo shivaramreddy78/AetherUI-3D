@@ -731,6 +731,7 @@ async def explain_workspace_code_workflow(
             selection_range=selection_range,
             deterministic_facts=facts,
             ai_explanation=ai_payload.summary,
+            sections=list(ai_payload.sections),
             key_behaviors=list(ai_payload.key_behaviors),
             dependency_explanation=ai_payload.dependency_explanation,
             potential_issues=list(ai_payload.potential_issues),

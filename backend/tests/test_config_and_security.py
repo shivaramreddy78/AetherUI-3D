@@ -43,8 +43,8 @@ class TestConfiguration:
         settings = load_settings(env_file=example_path, environ={})
 
         assert settings.demo_mock_mode is True
-        assert settings.gemini_model == "gemini-3.5-flash"
-        assert settings.gemini_fallback_model == "gemini-3.8-flash"
+        assert settings.gemini_model == "gemini-3.5-flash-lite"
+        assert settings.gemini_fallback_model == "gemini-3.5-flash-lite"
         assert settings.ai_timeout_seconds == 60.0
         assert settings.ai_synthesis_timeout_seconds == 60.0
         assert settings.has_api_key is False

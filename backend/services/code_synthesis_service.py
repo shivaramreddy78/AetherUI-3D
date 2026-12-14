@@ -246,6 +246,7 @@ async def synthesize_ui_from_upload(
             raw_payload, synthesis_ms, synth_model = await synth_provider.generate_synthesis_payload(
                 ir=design_ir,
                 options=options,
+                image_bytes=image_bytes,
             )
             ai_called = True
             external_tx = True

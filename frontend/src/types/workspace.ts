@@ -63,6 +63,7 @@ export interface WorkspaceProjectResponse {
 export interface WorkspaceListResponse {
   projects: WorkspaceProjectMetadata[];
   total_count: number;
+  max_projects?: number;
 }
 
 export interface WorkspaceFileContentResponse {

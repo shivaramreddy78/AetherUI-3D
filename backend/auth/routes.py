@@ -142,7 +142,6 @@ def signup_endpoint(
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email already exists.",
         ) from exc
-    _issue_session(user, response=response, store=store, settings=settings)
     return _user_response(user)
 
 

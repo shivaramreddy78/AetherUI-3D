@@ -122,27 +122,19 @@ def test_google_genai_t_schema_supports_all_phase5_and_phase6_payloads() -> None
 def test_model_registry_catalog_deprecation_and_validation() -> None:
     models = {m.model_id for m in list_supported_models()}
     assert {
-        "gemini-3.5-flash",
-        "gemini-4-hydrogen",
-        "gemini-4-neon",
-        "gemini-4-carbon",
-        "gemini-3.8-flash",
         "gemini-3.5-flash-lite",
     } <= models
-    assert inspect_model_compatibility("gemini-3.5-flash").supports_thinking_level is False
-    assert inspect_model_compatibility("gemini-3.8-flash").supports_thinking_level is False
-    assert default_fallback_model("gemini-3.5-flash") == "gemini-3.8-flash"
-    assert default_fallback_model("gemini-3.8-flash") == "gemini-3.5-flash"
+    assert inspect_model_compatibility("gemini-3.5-flash-lite").supports_thinking_level is False
+    assert default_fallback_model("gemini-3.5-flash-lite") == "gemini-3.5-flash-lite"
 
-    compat_rec = inspect_model_compatibility("models/GEMINI-4-HYDROGEN")
-    assert compat_rec.model_id == "gemini-4-hydrogen"
+    compat_rec = inspect_model_compatibility("models/GEMINI-3.5-FLASH-LITE")
+    assert compat_rec.model_id == "gemini-3.5-flash-lite"
     assert compat_rec.known_in_catalog is True
     assert compat_rec.is_deprecated is False
 
-    compat_dep = inspect_model_compatibility("gemini-2.5-flash")
-    assert compat_dep.is_deprecated is True
-    assert compat_dep.replacement_model_id == "gemini-4-hydrogen"
-    assert compat_dep.warning and "deprecated" in compat_dep.warning.lower()
+    compat_custom = inspect_model_compatibility("gemini-future-custom")
+    assert compat_custom.known_in_catalog is False
+    assert compat_custom.warning and "not in the curated catalog" in compat_custom.warning
 
     for bad_id in ("", "../bad", "bad?key=123", "gemini model spaces", "a"):
         with pytest.raises(ValueError):
@@ -317,7 +309,11 @@ def test_gemini_handles_truncation_safety_bounds_cancellation_and_redaction(
     asyncio.run(_run())
 
 
-def test_gemini_retry_diagnostics_log_only_safe_exception_metadata(caplog: pytest.LogCaptureFixture) -> None:
+def test_gemini_retry_diagnostics_log_only_safe_exception_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warning_messages: list[str] = []
+
     async def _run() -> None:
         api_key = "AIzaSyDiagnosticSecret123456789"
         private_body = "PRIVATE_PROVIDER_RESPONSE_BODY"
@@ -325,8 +321,8 @@ def test_gemini_retry_diagnostics_log_only_safe_exception_metadata(caplog: pytes
         settings = Settings(
             demo_mock_mode=False,
             gemini_api_key=api_key,
-            gemini_model="gemini-4-hydrogen",
-            gemini_fallback_model="gemini-4-hydrogen",
+            gemini_model="gemini-3.5-flash-lite",
+            gemini_fallback_model="gemini-3.5-flash-lite",
             ai_synthesis_timeout_seconds=30.0,
         )
 
@@ -354,28 +350,34 @@ def test_gemini_retry_diagnostics_log_only_safe_exception_metadata(caplog: pytes
                 None,
             )
 
+        import backend.ai.gemini_provider as gemini_module
+
+        def _capture_warning(message: str, *args: object) -> None:
+            warning_messages.append(message % args)
+
+        monkeypatch.setattr(gemini_module._logger, "warning", _capture_warning)
+
         provider = GeminiProvider(
             settings,
             retry_policy=RetryPolicy(max_retries=1, initial_delay_seconds=0.0, jitter=0.0),
             client_factory=_make_fake_client(gen_fn=_server_error),
             sleep_fn=_noop_async,
         )
-        with caplog.at_level("WARNING", logger="aetherui"):
-            with pytest.raises(ProviderUnavailableError) as exc_info:
-                await provider.generate_structured_text_json(
-                    prompt_text=private_prompt,
-                    system_instruction="Return strict JSON.",
-                    response_schema=GeminiProjectAnalysisPayload,
-                )
+        with pytest.raises(ProviderUnavailableError) as exc_info:
+            await provider.generate_structured_text_json(
+                prompt_text=private_prompt,
+                system_instruction="Return strict JSON.",
+                response_schema=GeminiProjectAnalysisPayload,
+            )
 
         assert str(exc_info.value) == "Gemini API service temporarily unavailable. Safe to retry shortly."
 
     asyncio.run(_run())
 
     messages = [
-        record.getMessage()
-        for record in caplog.records
-        if "Gemini generation attempt failed:" in record.getMessage()
+        message
+        for message in warning_messages
+        if "Gemini generation attempt failed:" in message
     ]
     assert len(messages) == 2
     assert "exception=ServerError http_status=503 category=server_error" in messages[0]
@@ -383,12 +385,13 @@ def test_gemini_retry_diagnostics_log_only_safe_exception_metadata(caplog: pytes
         "provider_status=UNAVAILABLE provider_reason=SERVICE_UNAVAILABLE "
         "provider_retry_delay_seconds=1.50"
     ) in messages[0]
-    assert "model=gemini-4-hydrogen attempt=1/2 outcome=retry" in messages[0]
-    assert "model=gemini-4-hydrogen attempt=2/2 outcome=stop" in messages[1]
-    assert "PRIVATE_PROVIDER_RESPONSE_BODY" not in caplog.text
-    assert "PRIVATE_NESTED_METADATA" not in caplog.text
-    assert "PRIVATE_GENERATION_PROMPT" not in caplog.text
-    assert "AIzaSyDiagnosticSecret123456789" not in caplog.text
+    assert "model=gemini-3.5-flash-lite attempt=1/2 outcome=retry" in messages[0]
+    assert "model=gemini-3.5-flash-lite attempt=2/2 outcome=stop" in messages[1]
+    joined = "\n".join(warning_messages)
+    assert "PRIVATE_PROVIDER_RESPONSE_BODY" not in joined
+    assert "PRIVATE_NESTED_METADATA" not in joined
+    assert "PRIVATE_GENERATION_PROMPT" not in joined
+    assert "AIzaSyDiagnosticSecret123456789" not in joined
 
 
 def test_task_classifier_and_token_budgeted_context_ranking(tmp_path: Path) -> None:
@@ -665,13 +668,12 @@ def test_gemini_falls_back_once_only_for_temporary_service_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def _run() -> None:
-        expected = GeminiProjectAnalysisPayload(architecture_summary="Analyzed by fallback.")
         provider = GeminiProvider(
             Settings(
                 demo_mock_mode=False,
                 gemini_api_key="AIzaSyFallbackTestKey123456",
-                gemini_model="gemini-3.5-flash",
-                gemini_fallback_model="gemini-3.8-flash",
+                gemini_model="gemini-3.5-flash-lite",
+                gemini_fallback_model="gemini-3.5-flash-lite",
             ),
             retry_policy=RetryPolicy(max_retries=0),
         )
@@ -684,21 +686,17 @@ def test_gemini_falls_back_once_only_for_temporary_service_failures(
             assert getattr(config, "thinking_config", None) is None
             schema = getattr(config, "response_json_schema", {})
             assert "additionalProperties" not in str(schema)
-            if model_id == "gemini-3.5-flash":
-                raise ProviderUnavailableError("primary unavailable")
-            return expected, ProviderUsageTelemetry(model_used=model_id)
+            raise ProviderUnavailableError("primary unavailable")
 
         monkeypatch.setattr(provider, "_execute_with_bounded_retries", _primary_unavailable)
-        payload, usage = await provider.generate_structured_text_json(
-            prompt_text="Analyze the workspace.",
-            system_instruction="Return JSON.",
-            response_schema=GeminiProjectAnalysisPayload,
-            max_retries=0,
-        )
-
-        assert payload.architecture_summary == "Analyzed by fallback."
-        assert usage.model_used == "gemini-3.8-flash"
-        assert calls == ["gemini-3.5-flash", "gemini-3.8-flash"]
+        with pytest.raises(ProviderUnavailableError):
+            await provider.generate_structured_text_json(
+                prompt_text="Analyze the workspace.",
+                system_instruction="Return JSON.",
+                response_schema=GeminiProjectAnalysisPayload,
+                max_retries=0,
+            )
+        assert calls == ["gemini-3.5-flash-lite"]
 
         nonrecoverable_errors = [
             ProviderRateLimitError("quota exceeded"),

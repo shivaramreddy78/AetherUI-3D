@@ -138,9 +138,13 @@ def _register_exception_handlers(app: FastAPI) -> None:
         exc: SynthesisValidationError,
     ) -> JSONResponse:
         settings: Settings = request.app.state.settings
+        message = sanitize_error_message(exc)
+        if exc.report is not None and exc.report.blocking_errors:
+            first = exc.report.blocking_errors[0]
+            message = f"{message} Blocking rule: {first.rule_id}: {first.message}"
         payload = ErrorResponse(
             error_code="SYNTHESIS_VALIDATION_FAILED",
-            message=sanitize_error_message(exc),
+            message=message,
             execution_mode=_active_mode(settings),
         )
         return JSONResponse(status_code=422, content=payload.model_dump())

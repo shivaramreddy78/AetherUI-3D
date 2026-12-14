@@ -24,29 +24,57 @@ interface AuthFormProps {
   page: Exclude<AuthPage, 'forgot'>;
   onNavigate: (path: string) => void;
   onAuthenticated: (user: AuthUser) => void;
+  onSignupSuccess: (email: string) => void;
+  notice?: string | null;
 }
 
-const AuthForm: React.FC<AuthFormProps> = ({ page, onNavigate, onAuthenticated }) => {
+function validateSignupPassword(password: string): string | null {
+  if (password.length < 8) return 'Password must be at least 8 characters.';
+  if (!/[A-Z]/.test(password)) return 'Password must include at least one uppercase letter.';
+  if (!/[a-z]/.test(password)) return 'Password must include at least one lowercase letter.';
+  if (!/[0-9]/.test(password)) return 'Password must include at least one number.';
+  if (!/[^A-Za-z0-9]/.test(password)) return 'Password must include at least one special character.';
+  return null;
+}
+
+const AuthForm: React.FC<AuthFormProps> = ({ page, onNavigate, onAuthenticated, onSignupSuccess, notice }) => {
   const isSignup = page === 'signup';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const [confirmVisible, setConfirmVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
-    if (isSignup && password.length < 12) {
-      setError('Password must be at least 12 characters.');
-      return;
+    const trimmedEmail = email.trim().toLowerCase();
+    if (isSignup) {
+      if (!trimmedEmail.endsWith('@gmail.com')) {
+        setError('Email must be a valid Gmail address ending in @gmail.com.');
+        return;
+      }
+      const pwError = validateSignupPassword(password);
+      if (pwError) {
+        setError(pwError);
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
     }
     setBusy(true);
     try {
-      const user = isSignup
-        ? await authClient.signup(email.trim(), password)
-        : await authClient.login(email.trim(), password);
-      onAuthenticated(user);
+      if (isSignup) {
+        const created = await authClient.signup(trimmedEmail, password);
+        onSignupSuccess(created.email);
+      } else {
+        const user = await authClient.login(trimmedEmail, password);
+        onAuthenticated(user);
+      }
     } catch (requestError) {
       setError(authErrorMessage(requestError));
     } finally {
@@ -54,16 +82,33 @@ const AuthForm: React.FC<AuthFormProps> = ({ page, onNavigate, onAuthenticated }
     }
   };
 
+  const pwChecks = isSignup
+    ? [
+        { label: '8+ characters', ok: password.length >= 8 },
+        { label: 'Uppercase', ok: /[A-Z]/.test(password) },
+        { label: 'Lowercase', ok: /[a-z]/.test(password) },
+        { label: 'Number', ok: /[0-9]/.test(password) },
+        { label: 'Special char', ok: /[^A-Za-z0-9]/.test(password) },
+      ]
+    : [];
+
   return (
     <form className="auth-form" onSubmit={(event) => void handleSubmit(event)}>
-      <label className="auth-label" htmlFor="auth-email">Email address</label>
+      {notice && !isSignup && (
+        <div className="auth-notice" role="status" style={{ padding: '10px 12px', borderRadius: 8, background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.35)', color: '#bae6fd', fontSize: '0.85rem', marginBottom: 8 }}>
+          {notice}
+        </div>
+      )}
+      <label className="auth-label" htmlFor="auth-email">
+        {isSignup ? 'Gmail address' : 'Email address'}
+      </label>
       <input
         id="auth-email"
         className="auth-input"
         type="email"
         name="email"
         autoComplete="email"
-        placeholder="you@company.com"
+        placeholder={isSignup ? 'you@gmail.com' : 'you@gmail.com'}
         required
         maxLength={254}
         value={email}
@@ -86,9 +131,9 @@ const AuthForm: React.FC<AuthFormProps> = ({ page, onNavigate, onAuthenticated }
           type={passwordVisible ? 'text' : 'password'}
           name="password"
           autoComplete={isSignup ? 'new-password' : 'current-password'}
-          placeholder={isSignup ? 'At least 12 characters' : 'Enter your password'}
+          placeholder={isSignup ? 'Min 8 chars, upper, lower, number, symbol' : 'Enter your password'}
           required
-          minLength={isSignup ? 12 : 1}
+          minLength={isSignup ? 8 : 1}
           maxLength={128}
           value={password}
           onChange={(event) => setPassword(event.target.value)}
@@ -103,7 +148,53 @@ const AuthForm: React.FC<AuthFormProps> = ({ page, onNavigate, onAuthenticated }
           {passwordVisible ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
         </button>
       </div>
-      {isSignup && <p className="auth-field-hint">Use 12-128 characters. Your password is never stored in plain text.</p>}
+      {isSignup && (
+        <>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6, marginBottom: 10 }}>
+            {pwChecks.map((c) => (
+              <span
+                key={c.label}
+                style={{
+                  fontSize: '0.72rem',
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  border: `1px solid ${c.ok ? 'rgba(34, 197, 94, 0.45)' : 'rgba(148, 163, 184, 0.25)'}`,
+                  background: c.ok ? 'rgba(34, 197, 94, 0.12)' : 'rgba(15, 23, 42, 0.4)',
+                  color: c.ok ? '#86efac' : '#94a3b8',
+                }}
+              >
+                {c.ok ? '✓ ' : ''}{c.label}
+              </span>
+            ))}
+          </div>
+          <label className="auth-label" htmlFor="auth-confirm-password">Confirm password</label>
+          <div className="auth-password-wrap">
+            <LockKeyhole className="auth-input-icon" size={16} aria-hidden="true" />
+            <input
+              id="auth-confirm-password"
+              className="auth-input auth-password-input"
+              type={confirmVisible ? 'text' : 'password'}
+              name="confirmPassword"
+              autoComplete="new-password"
+              placeholder="Re-enter your password"
+              required
+              minLength={8}
+              maxLength={128}
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+            />
+            <button
+              type="button"
+              className="auth-password-toggle"
+              aria-label={confirmVisible ? 'Hide confirm password' : 'Show confirm password'}
+              aria-pressed={confirmVisible}
+              onClick={() => setConfirmVisible((visible) => !visible)}
+            >
+              {confirmVisible ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+            </button>
+          </div>
+        </>
+      )}
 
       {error && <div className="auth-error" role="alert">{error}</div>}
       <button className="auth-submit" type="submit" disabled={busy}>
@@ -134,11 +225,21 @@ export const AuthApp: React.FC<AuthAppProps> = ({ initialPath }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   const navigate = useCallback((nextPath: string, replace = false) => {
+    if (nextPath !== '/login') {
+      setAuthNotice(null);
+    }
     if (replace) window.history.replaceState({}, '', nextPath);
     else window.history.pushState({}, '', nextPath);
     setPath(nextPath);
+  }, []);
+
+  const handleSignupSuccess = useCallback((createdEmail: string) => {
+    setAuthNotice(`Account created for ${createdEmail}. Sign in with your credentials to open your workspace.`);
+    window.history.pushState({}, '', '/login');
+    setPath('/login');
   }, []);
 
   useEffect(() => {
@@ -256,7 +357,13 @@ export const AuthApp: React.FC<AuthAppProps> = ({ initialPath }) => {
             : 'Sign in to continue to your development workspace.'}
         </p>
       </div>
-      <AuthForm page={page} onNavigate={navigate} onAuthenticated={handleAuthenticated} />
+      <AuthForm
+        page={page}
+        onNavigate={navigate}
+        onAuthenticated={handleAuthenticated}
+        onSignupSuccess={handleSignupSuccess}
+        notice={authNotice}
+      />
     </AuthLayout>
   );
 };

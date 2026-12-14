@@ -1,9 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowUpRight,
-  Clock3,
-  FileCode2,
-  FolderOpen,
   FolderPlus,
   Home,
   Pencil,
@@ -17,6 +13,7 @@ import {
 import type { AuthUser } from './api/authClient';
 import { WorkspaceApiError, isAbortError, workspaceClient } from './api/workspaceClient';
 import { ConfirmDialog } from './components/ConfirmDialog';
+import { SaaSDashboard } from './components/SaaSDashboard';
 import {
   DevIntelligencePanel,
   type ExplainCodeTrigger,
@@ -51,28 +48,6 @@ type PendingConfirm =
   | { kind: 'dashboard' }
   | null;
 
-function formatDashboardDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Recently updated';
-  return `Updated ${new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-  }).format(date)}`;
-}
-
-function sourceModeLabel(sourceMode: WorkspaceProjectMetadata['source_mode']): string {
-  switch (sourceMode) {
-    case 'blank':
-      return 'Blank workspace';
-    case 'starter':
-      return 'Starter project';
-    case 'synthesis_mock':
-      return 'Screenshot synthesis';
-    case 'synthesis_live':
-      return 'AI synthesis';
-  }
-}
-
 function formatError(err: unknown): string {
   if (err instanceof WorkspaceApiError) {
     return `[${err.errorCode}] ${err.message}`;
@@ -91,6 +66,7 @@ interface AppProps {
 export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
   const [signingOut, setSigningOut] = useState(false);
   const [projects, setProjects] = useState<WorkspaceProjectMetadata[]>([]);
+  const [projectLimit, setProjectLimit] = useState(20);
   const [projectData, setProjectData] = useState<WorkspaceProjectResponse | null>(null);
   const [tabs, setTabs] = useState<EditorTabState[]>([]);
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
@@ -149,14 +125,6 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
     [tabs]
   );
 
-  const dashboardProjects = useMemo(
-    () => [...projects].sort((a, b) => b.updated_at_utc.localeCompare(a.updated_at_utc)),
-    [projects]
-  );
-  const dashboardFileCount = useMemo(
-    () => projects.reduce((total, project) => total + project.file_count, 0),
-    [projects]
-  );
 
   useEffect(() => {
     if (dirtyPaths.size === 0) return undefined;
@@ -221,6 +189,7 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
     const listed = await workspaceClient.listProjects();
     if (mountedRef.current) {
       setProjects(listed.projects);
+      setProjectLimit(listed.max_projects ?? 20);
     }
     return listed.projects;
   }, []);
@@ -346,6 +315,7 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
         const list = await workspaceClient.listProjects();
         if (cancelled) return;
         setProjects(list.projects);
+        setProjectLimit(list.max_projects ?? 20);
         if (list.projects.length > 0 && !currentUser) {
           await openProjectById(list.projects[0].project_id);
         } else if (list.projects.length === 0) {
@@ -641,6 +611,7 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
   }) => {
     setBusy(true);
     setErrorBanner(null);
+    setStatusMessage('Initializing workspace from synthesis...');
     try {
       const created = await workspaceClient.createProject(payload);
       const epoch = ++projectEpochRef.current;
@@ -691,6 +662,7 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
   const handleSynthesizeUpload = async (formData: FormData) => {
     setBusy(true);
     setErrorBanner(null);
+    setStatusMessage('Generating live 3D UI with Gemini...');
     try {
       const created = await workspaceClient.synthesizeAndInit(formData);
       ++projectEpochRef.current;
@@ -1238,148 +1210,15 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
             aria-label={currentUser ? 'Workspace dashboard' : 'Welcome to AetherUI 3D'}
           >
             {currentUser ? (
-              <div className="ws-dashboard-content">
-                <div className="ws-dashboard-intro">
-                  <div>
-                    <span className="ws-dashboard-eyebrow">YOUR CREATIVE WORKSPACE</span>
-                    <h1>Welcome back.</h1>
-                    <p>Pick up where you left off, or start building something new.</p>
-                  </div>
-                </div>
-
-                <div className="ws-dashboard-feature-grid">
-                  <section className="ws-dashboard-hero">
-                    <span className="ws-dashboard-hero-kicker">
-                      <Sparkles size={14} aria-hidden="true" />
-                      DESIGN · BUILD · REFINE
-                    </span>
-                    <h2>Your next great interface starts here.</h2>
-                    <p>
-                      Create a project, shape a design from a screenshot, or explore
-                      spatial layouts — all in one focused workspace.
-                    </p>
-                    <div className="ws-dashboard-actions">
-                      <button
-                        type="button"
-                        className="ws-btn ws-btn-primary"
-                        onClick={() => setNewModalOpen(true)}
-                      >
-                        <FolderPlus size={15} aria-hidden="true" />
-                        New project
-                        <ArrowUpRight size={14} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        className="ws-btn"
-                        onClick={() => setSynthModalOpen(true)}
-                      >
-                        <Sparkles size={14} aria-hidden="true" />
-                        Synthesize from screenshot
-                      </button>
-                      <button
-                        type="button"
-                        className="ws-btn"
-                        onClick={() => setSpatialLabOpen(true)}
-                      >
-                        <ScanLine size={14} aria-hidden="true" />
-                        Spatial Lab
-                      </button>
-                    </div>
-                  </section>
-
-                  <aside className="ws-dashboard-overview" aria-label="Workspace overview">
-                    <div className="ws-dashboard-overview-heading">
-                      <span>Workspace overview</span>
-                      <span>YOUR DATA</span>
-                    </div>
-                    <div className="ws-dashboard-stat-grid">
-                      <div className="ws-dashboard-stat">
-                        <FolderOpen size={16} aria-hidden="true" />
-                        <strong>{projects.length}</strong>
-                        <span>{projects.length === 1 ? 'project' : 'projects'}</span>
-                      </div>
-                      <div className="ws-dashboard-stat">
-                        <FileCode2 size={16} aria-hidden="true" />
-                        <strong>{dashboardFileCount}</strong>
-                        <span>{dashboardFileCount === 1 ? 'file' : 'files'}</span>
-                      </div>
-                    </div>
-                    <p>Counts reflect the projects in your workspace.</p>
-                  </aside>
-                </div>
-
-                <section className="ws-dashboard-projects" aria-labelledby="ws-projects-heading">
-                  <div className="ws-dashboard-section-heading">
-                    <div>
-                      <span className="ws-dashboard-eyebrow">PICK UP WHERE YOU LEFT OFF</span>
-                      <h2 id="ws-projects-heading">Your projects</h2>
-                    </div>
-                    <span className="ws-dashboard-project-count">
-                      {projects.length} {projects.length === 1 ? 'workspace' : 'workspaces'}
-                    </span>
-                  </div>
-
-                  {dashboardProjects.length > 0 ? (
-                    <div className="ws-dashboard-project-grid">
-                      {dashboardProjects.map((project) => (
-                        <article className="ws-dashboard-project-card" key={project.project_id}>
-                          <div className="ws-dashboard-project-top">
-                            <span className="ws-dashboard-project-icon" aria-hidden="true">
-                              <FolderOpen size={17} />
-                            </span>
-                            <span className="ws-dashboard-project-source">
-                              {sourceModeLabel(project.source_mode)}
-                            </span>
-                          </div>
-                          <h3>{project.name}</h3>
-                          <p className="ws-dashboard-project-description">
-                            {project.description.trim() || 'No description added.'}
-                          </p>
-                          <div className="ws-dashboard-project-meta">
-                            <span>
-                              <FileCode2 size={13} aria-hidden="true" />
-                              {project.file_count} {project.file_count === 1 ? 'file' : 'files'}
-                            </span>
-                            <span>
-                              <Clock3 size={13} aria-hidden="true" />
-                              {formatDashboardDate(project.updated_at_utc)}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="ws-dashboard-open"
-                            disabled={busy}
-                            onClick={() => void openProjectById(project.project_id)}
-                          >
-                            Open workspace
-                            <ArrowUpRight size={15} aria-hidden="true" />
-                          </button>
-                        </article>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="ws-dashboard-empty">
-                      <span className="ws-dashboard-empty-icon" aria-hidden="true">
-                        <FolderPlus size={19} />
-                      </span>
-                      <div>
-                        <h3>Your projects will appear here</h3>
-                        <p>
-                          Start with a blank workspace or a ready-to-edit starter project.
-                          Your work stays private to your account.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        className="ws-btn"
-                        onClick={() => setNewModalOpen(true)}
-                      >
-                        Create your first project
-                      </button>
-                    </div>
-                  )}
-                </section>
-              </div>
+              <SaaSDashboard
+                userEmail={currentUser.email}
+                projects={projects}
+                busy={busy}
+                onCreateBlankProject={() => setNewModalOpen(true)}
+                onCreateFromScreenshot={() => setSynthModalOpen(true)}
+                onOpenProject={(projectId) => void openProjectById(projectId)}
+                onOpenSpatialLab={() => setSpatialLabOpen(true)}
+              />
             ) : (
             <div className="ws-welcome-content">
               <div className="ws-welcome-eyebrow">
@@ -1418,6 +1257,9 @@ export const App: React.FC<AppProps> = ({ currentUser, onLogout }) => {
               </div>
 
               <div className="ws-welcome-actions">
+                <div style={{ width: '100%', marginBottom: '2px', fontSize: '12px', color: 'var(--text-secondary)' }}>
+                  Project usage: {projects.length} / {projectLimit}
+                </div>
                 <button
                   type="button"
                   className="ws-btn ws-btn-primary"

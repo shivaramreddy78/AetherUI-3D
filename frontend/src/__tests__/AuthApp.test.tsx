@@ -28,7 +28,7 @@ vi.mock('../App', () => ({
 
 const user: AuthUser = {
   id: 'user-id',
-  email: 'developer@example.com',
+  email: 'developer@gmail.com',
   created_at_utc: '2025-01-01T00:00:00Z',
 };
 
@@ -50,13 +50,15 @@ describe('AuthApp', () => {
     render(<AuthApp initialPath="/signup" />);
 
     await screen.findByRole('heading', { name: 'Create your account' });
-    const email = screen.getByLabelText('Email address');
+    const email = screen.getByLabelText('Gmail address');
     const password = screen.getByLabelText('Password');
-    await userActions.type(email, 'developer@example.com');
+    await userActions.type(email, 'developer@gmail.com');
+    const confirmPassword = screen.getByLabelText('Confirm password');
     await userActions.type(password, 'short');
+    await userActions.type(confirmPassword, 'short');
     expect(password).toHaveAttribute('type', 'password');
     await userActions.click(screen.getByRole('button', { name: 'Create account' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Password must be at least 12 characters.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Password must be at least 8 characters.');
     expect(authMocks.signup).not.toHaveBeenCalled();
 
     await userActions.click(screen.getByRole('button', { name: 'Show password' }));
@@ -64,11 +66,14 @@ describe('AuthApp', () => {
     expect(screen.getByRole('button', { name: 'Hide password' })).toHaveAttribute('aria-pressed', 'true');
 
     await userActions.clear(password);
-    await userActions.type(password, 'a-secure-password-123');
+    await userActions.clear(confirmPassword);
+    await userActions.type(confirmPassword, 'A-Secure-Password-123!');
+    await userActions.type(password, 'A-Secure-Password-123!');
     await userActions.click(screen.getByRole('button', { name: 'Create account' }));
-    await screen.findByText('Authenticated dashboard for developer@example.com');
+    await screen.findByRole('heading', { name: 'Welcome back' });
+    expect(screen.getByRole('status')).toHaveTextContent('Account created');
 
-    expect(authMocks.signup).toHaveBeenCalledWith('developer@example.com', 'a-secure-password-123');
+    expect(authMocks.signup).toHaveBeenCalledWith('developer@gmail.com', 'A-Secure-Password-123!');
   });
 
   it('explains that reset delivery is unavailable instead of pretending to send email', async () => {

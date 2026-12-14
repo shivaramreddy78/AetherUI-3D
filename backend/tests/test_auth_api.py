@@ -135,6 +135,18 @@ async def _signup(
     )
     assert status_code == 201
     _update_cookies(cookies, headers)
+    assert "aether_session" not in cookies
+    login_status, login_headers, _ = await _request(
+        app,
+        "POST",
+        "/api/v1/auth/login",
+        payload={"email": email.strip().lower(), "password": password},
+        cookies=cookies,
+        csrf_token=csrf_token,
+        client_host=client_host,
+    )
+    assert login_status == 200
+    _update_cookies(cookies, login_headers)
     return cookies, cookies["aether_csrf"], payload
 
 
@@ -164,11 +176,22 @@ class TestAuthenticationAPI:
                 app,
                 "POST",
                 "/api/v1/auth/signup",
-                payload={"email": "secure@example.com", "password": "secure-cookie-password"},
+                payload={"email": "secure@gmail.com", "password": "Secure-Cookie-Password1!"},
                 cookies=cookies,
                 csrf_token=csrf_token,
             )
             assert status_code == 201
+            _update_cookies(cookies, headers)
+            assert "aether_session" not in cookies
+            status_code, headers, _ = await _request(
+                app,
+                "POST",
+                "/api/v1/auth/login",
+                payload={"email": "secure@gmail.com", "password": "Secure-Cookie-Password1!"},
+                cookies=cookies,
+                csrf_token=csrf_token,
+            )
+            assert status_code == 200
             session_cookie = next(value for key, value in headers if key == "set-cookie" and value.startswith("aether_session="))
             csrf_cookie = next(value for key, value in headers if key == "set-cookie" and value.startswith("aether_csrf="))
             assert "httponly" in session_cookie.lower()
@@ -186,10 +209,10 @@ class TestAuthenticationAPI:
         app = _make_app(tmp_path)
         cookies, csrf_token, user = await _signup(
             app,
-            " Person@Example.com ",
-            "a-strong-password-123",
+            " Person@Gmail.com ",
+            "A-Strong-Password-123!",
         )
-        assert user["email"] == "person@example.com"
+        assert user["email"] == "person@gmail.com"
         assert "password" not in user
         assert "aether_session" in cookies
 
@@ -197,17 +220,17 @@ class TestAuthenticationAPI:
         with sqlite3.connect(database_path) as connection:
             stored_hash = connection.execute(
                 "SELECT password_hash FROM users WHERE email = ?",
-                ("person@example.com",),
+                ("person@gmail.com",),
             ).fetchone()[0]
             assert stored_hash.startswith("scrypt$")
-            assert "a-strong-password-123" not in stored_hash
+            assert "A-Strong-Password-123!" not in stored_hash
         assert stat.S_IMODE(database_path.stat().st_mode) == 0o600
 
         status_code, _, duplicate_error = await _request(
             app,
             "POST",
             "/api/v1/auth/signup",
-            payload={"email": "person@example.com", "password": "a-strong-password-123"},
+            payload={"email": "person@gmail.com", "password": "A-Strong-Password-123!"},
             cookies=cookies,
             csrf_token=csrf_token,
         )
@@ -251,7 +274,7 @@ class TestAuthenticationAPI:
             app,
             "POST",
             "/api/v1/auth/login",
-            payload={"email": "person@example.com", "password": "wrong-password"},
+            payload={"email": "person@gmail.com", "password": "wrong-password"},
             cookies=fresh_cookies,
             csrf_token=fresh_csrf,
             client_host="127.0.0.2",
@@ -263,7 +286,7 @@ class TestAuthenticationAPI:
             app,
             "POST",
             "/api/v1/auth/login",
-            payload={"email": "PERSON@example.com", "password": "a-strong-password-123"},
+            payload={"email": "PERSON@gmail.com", "password": "A-Strong-Password-123!"},
             cookies=fresh_cookies,
             csrf_token=fresh_csrf,
             client_host="127.0.0.2",
@@ -291,7 +314,7 @@ class TestAuthenticationAPI:
         assert status_code == 200
         assert session is None
 
-        cookies, csrf_token, _ = await _signup(app, "private@example.com", "another-strong-password")
+        cookies, csrf_token, _ = await _signup(app, "private@gmail.com", "Another-Strong-Password1!")
         status_code, _, _ = await _request(
             app,
             "GET",
@@ -314,7 +337,7 @@ class TestAuthenticationAPI:
 
     async def _sessions_expire_and_login_is_rate_limited(self, tmp_path: Path) -> None:
         app = _make_app(tmp_path)
-        cookies, _, _ = await _signup(app, "expiry@example.com", "expire-with-a-strong-password")
+        cookies, _, _ = await _signup(app, "expiry@gmail.com", "Expire-With-A-Strong-Password1!")
         with sqlite3.connect(app.state.settings.auth_database_path) as connection:
             connection.execute("UPDATE sessions SET expires_at = ?", (int(time.time()) - 1,))
         status_code, _, _ = await _request(app, "GET", "/api/v1/auth/me", cookies=cookies)
@@ -329,7 +352,7 @@ class TestAuthenticationAPI:
                 rate_app,
                 "POST",
                 "/api/v1/auth/login",
-                payload={"email": "missing@example.com", "password": "wrong-password"},
+                payload={"email": "missing@gmail.com", "password": "wrong-password"},
                 cookies=rate_cookies,
                 csrf_token=rate_csrf,
             )
@@ -344,14 +367,14 @@ class TestAuthenticationAPI:
         app = _make_app(tmp_path)
         user_a_cookies, user_a_csrf, user_a = await _signup(
             app,
-            "first@example.com",
-            "first-user-strong-password",
+            "first@gmail.com",
+            "First-User-Strong-Password1!",
             client_host="10.0.0.1",
         )
         user_b_cookies, user_b_csrf, user_b = await _signup(
             app,
-            "second@example.com",
-            "second-user-strong-password",
+            "second@gmail.com",
+            "Second-User-Strong-Password1!",
             client_host="10.0.0.2",
         )
         status_code, _, project = await _request(

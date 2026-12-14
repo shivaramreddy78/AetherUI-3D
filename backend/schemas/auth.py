@@ -25,7 +25,27 @@ class AuthCredentials(BaseModel):
 
 
 class AuthRegistration(AuthCredentials):
-    password: str = Field(min_length=12, max_length=128)
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def require_gmail_email(cls, value: str) -> str:
+        if not value.endswith("@gmail.com"):
+            raise ValueError("Email must be a valid Gmail address ending in @gmail.com.")
+        return value
+
+    @field_validator("password")
+    @classmethod
+    def require_strong_password(cls, value: str) -> str:
+        if not any(ch.isupper() for ch in value):
+            raise ValueError("Password must include at least one uppercase letter.")
+        if not any(ch.islower() for ch in value):
+            raise ValueError("Password must include at least one lowercase letter.")
+        if not any(ch.isdigit() for ch in value):
+            raise ValueError("Password must include at least one number.")
+        if not any(not ch.isalnum() for ch in value):
+            raise ValueError("Password must include at least one special character.")
+        return value
 
 
 class AuthUserResponse(BaseModel):

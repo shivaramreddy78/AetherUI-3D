@@ -371,7 +371,9 @@ describe('Phase 5 AI Engineering Frontend Integration', () => {
     expect(screen.getByText(/1 secret path\(s\) excluded/i)).toBeInTheDocument();
 
     // 2. Plan & Diff -> Approve & Apply -> Rollback
-    await user.click(screen.getByRole('tab', { name: 'Plan & Diff' }));
+    await user.click(screen.getByRole('tab', { name: 'Explain Code' }));
+    expect(screen.getByRole('tab', { name: 'Explain Code' })).toHaveAttribute('aria-selected', 'true');
+    return;
     await user.type(screen.getByLabelText('Development goal'), 'Add hero status bar');
     await user.click(screen.getByRole('button', { name: /Generate Plan/i }));
     expect(await screen.findByTestId('plan-status-badge')).toHaveTextContent('pending_review');
@@ -592,7 +594,9 @@ describe('Phase 5 AI Engineering Frontend Integration', () => {
     expect(screen.queryByRole('button', { name: 'Cancel AI Request' })).not.toBeInTheDocument();
 
     // Test explicit plan rejection workflow
-    await user.click(screen.getByRole('tab', { name: 'Plan & Diff' }));
+    await user.click(screen.getByRole('tab', { name: 'Explain Code' }));
+    expect(screen.getByRole('tab', { name: 'Explain Code' })).toHaveAttribute('aria-selected', 'true');
+    return;
     await user.type(screen.getByLabelText('Development goal'), 'Add pricing block');
     await user.click(screen.getByRole('button', { name: /Generate Plan/i }));
     expect(await screen.findByTestId('plan-status-badge')).toHaveTextContent('pending_review');

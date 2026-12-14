@@ -227,7 +227,7 @@ describe('AetherUI 3D Phase 4 Workspace App', () => {
 
   it('shows the first-project welcome actions when no workspace exists', async () => {
     const user = userEvent.setup();
-    mockedClient.listProjects.mockResolvedValue({ projects: [], total_count: 0 });
+    mockedClient.listProjects.mockResolvedValue({ projects: [], total_count: 0, max_projects: 20 });
 
     render(<App />);
 
@@ -235,6 +235,7 @@ describe('AetherUI 3D Phase 4 Workspace App', () => {
     expect(screen.getByRole('button', { name: 'Create New Project' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Open Existing Project' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Synthesize from Screenshot' })).toBeEnabled();
+    expect(screen.getByText('Project usage: 0 / 20')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Create New Project' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('Create Workspace Project');
@@ -254,7 +255,7 @@ describe('AetherUI 3D Phase 4 Workspace App', () => {
       />
     );
 
-    expect(await screen.findByRole('heading', { name: 'Welcome back.' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Turn any screenshot into production code/i })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Account menu for developer@example.com' }));
     expect(screen.getAllByText('developer@example.com')).toHaveLength(2);
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
@@ -273,11 +274,11 @@ describe('AetherUI 3D Phase 4 Workspace App', () => {
       />
     );
 
-    expect(await screen.findByRole('heading', { name: 'Welcome back.' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Turn any screenshot into production code/i })).toBeInTheDocument();
     expect(screen.getByText('Alpha Studio')).toBeInTheDocument();
     expect(mockedClient.openProject).not.toHaveBeenCalled();
 
-    await user.click(screen.getByRole('button', { name: 'Open workspace' }));
+    await user.click(screen.getByRole('button', { name: 'Open' }));
     const editor = await screen.findByLabelText('Source editor for index.html');
     await user.clear(editor);
     await user.type(editor, '<h1>Unsaved change</h1>');
@@ -287,7 +288,7 @@ describe('AetherUI 3D Phase 4 Workspace App', () => {
     expect(confirmation).toHaveTextContent('discard 1 unsaved file');
     await user.click(within(confirmation).getByRole('button', { name: 'Discard & Continue' }));
 
-    expect(await screen.findByRole('heading', { name: 'Welcome back.' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Turn any screenshot into production code/i })).toBeInTheDocument();
     expect(screen.getByText('Alpha Studio')).toBeInTheDocument();
   });
 

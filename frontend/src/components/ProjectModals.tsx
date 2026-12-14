@@ -124,6 +124,27 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
             </select>
           </label>
 
+          {busy && (
+            <div
+              role="status"
+              aria-live="polite"
+              style={{
+                padding: '10px 12px',
+                borderRadius: '8px',
+                background: 'rgba(56, 189, 248, 0.1)',
+                border: '1px solid rgba(56, 189, 248, 0.28)',
+                color: '#bae6fd',
+                fontSize: '12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '4px',
+              }}
+            >
+              <strong>Synthesizing workspace with Gemini…</strong>
+              <span>1. Analyzing design &amp; layout → 2. Generating code → 3. Validating &amp; preparing preview</span>
+            </div>
+          )}
+
           {error && <div style={{ color: 'var(--danger)', fontSize: '12px' }}>{error}</div>}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
@@ -243,6 +264,27 @@ export const RenameProjectModal: React.FC<RenameProjectModalProps> = ({
               onChange={(e) => setDescription(e.target.value)}
             />
           </label>
+
+          {busy && (
+            <div
+              role="status"
+              aria-live="polite"
+              style={{
+                padding: '10px 12px',
+                borderRadius: '8px',
+                background: 'rgba(56, 189, 248, 0.1)',
+                border: '1px solid rgba(56, 189, 248, 0.28)',
+                color: '#bae6fd',
+                fontSize: '12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '4px',
+              }}
+            >
+              <strong>Synthesizing workspace with Gemini…</strong>
+              <span>1. Analyzing design &amp; layout → 2. Generating code → 3. Validating &amp; preparing preview</span>
+            </div>
+          )}
 
           {error && <div style={{ color: 'var(--danger)', fontSize: '12px' }}>{error}</div>}
 
@@ -521,6 +563,27 @@ export const SynthesizeModal: React.FC<SynthesizeModalProps> = ({
             </label>
           )}
 
+          {busy && (
+            <div
+              role="status"
+              aria-live="polite"
+              style={{
+                padding: '10px 12px',
+                borderRadius: '8px',
+                background: 'rgba(56, 189, 248, 0.1)',
+                border: '1px solid rgba(56, 189, 248, 0.28)',
+                color: '#bae6fd',
+                fontSize: '12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '4px',
+              }}
+            >
+              <strong>Synthesizing workspace with Gemini…</strong>
+              <span>1. Analyzing design &amp; layout → 2. Generating code → 3. Validating &amp; preparing preview</span>
+            </div>
+          )}
+
           {error && <div style={{ color: 'var(--danger)', fontSize: '12px' }}>{error}</div>}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
@@ -528,7 +591,7 @@ export const SynthesizeModal: React.FC<SynthesizeModalProps> = ({
               Cancel
             </button>
             <button type="submit" className="ws-btn ws-btn-primary" disabled={busy}>
-              {busy ? 'Synthesizing...' : 'Create Workspace'}
+              {busy ? 'Synthesizing...' : error ? 'Retry Synthesis' : 'Create Workspace'}
             </button>
           </div>
         </form>

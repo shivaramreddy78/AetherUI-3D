@@ -122,6 +122,7 @@ class WorkspaceListResponse(BaseModel):
 
     projects: list[WorkspaceProjectMetadata]
     total_count: int = Field(..., ge=0)
+    max_projects: int = Field(..., ge=1, le=200)
 
 
 class WorkspaceProjectResponse(BaseModel):

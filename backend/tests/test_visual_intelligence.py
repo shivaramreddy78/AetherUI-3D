@@ -334,7 +334,7 @@ class TestLiveGeminiMultimodalIntegration:
         settings = Settings(
             demo_mock_mode=False,
             gemini_api_key="AIzaSyLiveMockedKey12345",
-            gemini_model="gemini-3.8-flash",
+            gemini_model="gemini-3.5-flash-lite",
             gemini_thinking_level="low",
             gemini_media_resolution="high",
         )
@@ -377,7 +377,7 @@ class TestLiveGeminiMultimodalIntegration:
 
         assert closed_async is True
         assert closed_sync is True
-        assert captured["model"] == "gemini-3.8-flash"
+        assert captured["model"] == "gemini-3.5-flash-lite"
         contents = captured["contents"]
         assert isinstance(contents, list) and len(contents) == 2
         image_part = contents[0]

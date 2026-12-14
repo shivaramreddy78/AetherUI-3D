@@ -424,6 +424,11 @@ class GeminiProvider:
             )
         if isinstance(exc, genai_errors.ClientError):
             status = getattr(exc, "code", None)
+            _, provider_reason, _ = _extract_gemini_error_metadata(exc)
+            if provider_reason == "API_KEY_INVALID":
+                return ProviderConfigurationError(
+                    "Gemini API key is invalid or not active. Verify the configured GEMINI_API_KEY."
+                )
             if status == 429:
                 return ProviderRateLimitError(
                     "Gemini API rate limit or quota exceeded. Wait briefly before retrying."
@@ -537,7 +542,10 @@ class GeminiProvider:
                 timeout_seconds=primary_remaining,
                 max_retries=max_retries,
             )
-        except (ProviderUnavailableError, ProviderTimeoutError) as primary_exc:
+        except (
+            ProviderUnavailableError,
+            ProviderTimeoutError,
+        ) as primary_exc:
             if not has_fallback:
                 raise
 
@@ -579,14 +587,23 @@ class GeminiProvider:
                 )
                 raise
 
-    def _compute_backoff_seconds(self, attempt: int, remaining_budget: float) -> float:
-        base = min(self._retry_policy.initial_delay_seconds, 0.25) * (
+    def _compute_backoff_seconds(
+        self,
+        attempt: int,
+        remaining_budget: float,
+        *,
+        retry_after_seconds: float | None = None,
+    ) -> float:
+        base = min(self._retry_policy.initial_delay_seconds, 1.0) * (
             self._retry_policy.backoff_multiplier ** attempt
         )
-        capped = min(base, min(self._retry_policy.max_delay_seconds, 2.0))
-        jitter = random.uniform(0.0, min(self._retry_policy.jitter, 0.15))
+        capped = min(base, min(self._retry_policy.max_delay_seconds, 5.0))
+        jitter = random.uniform(0.0, min(self._retry_policy.jitter, 0.35))
         delay = capped + jitter
-        return max(0.0, min(delay, max(0.0, remaining_budget - 0.1)))
+        if retry_after_seconds is not None and retry_after_seconds > 0:
+            delay = max(delay, retry_after_seconds)
+        max_safe_delay = max(0.0, remaining_budget - MIN_GEMINI_REQUEST_TIMEOUT_SECONDS)
+        return max(0.0, min(delay, max_safe_delay))
 
     def get_status(self, *, verify_remote: bool = False) -> ProviderStatusResponse:
         """Return safe provider readiness status; optionally check model metadata synchronously."""
@@ -896,7 +913,11 @@ class GeminiProvider:
                         stop_reason,
                     )
                     raise
-                delay = self._compute_backoff_seconds(attempt, remaining_after)
+                delay = self._compute_backoff_seconds(
+                    attempt,
+                    remaining_after,
+                    retry_after_seconds=provider_retry_delay,
+                )
                 retry_count += 1
                 _logger.warning(
                     "Gemini generation attempt failed: exception=%s http_status=%s "
